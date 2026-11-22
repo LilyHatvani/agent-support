@@ -65,10 +65,8 @@ words:
 
 ### Commercial licensing
 
-Ask on GitHub: open an [issue](https://github.com/LilyHatvani/agent-support/issues) titled "Commercial licence" with a
-line about what you'd like to do, or reach the owner through her GitHub profile,
-[@LilyHatvani](https://github.com/LilyHatvani). Keep confidential details out of the issue; the conversation moves to
-a private channel from there.
+Write to [team@echoofdreams.eu](mailto:team@echoofdreams.eu) with a line about what you'd like to do: running it for
+a business, offering it as a service, or building on it commercially.
 
 ## Contributing
 
