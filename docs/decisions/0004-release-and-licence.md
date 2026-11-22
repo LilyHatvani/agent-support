@@ -15,8 +15,9 @@ the CLA instead of the series' DCO, the same day)
   passing the software on must pass both.
 
 This differs from the series' default (MIT for Agent Blog and agent-kit, GPL for Agent Ready, which WordPress requires).
-Consequence: code doesn't move from here into an MIT sibling or into agent-kit without the owner's say. Code copied in
-from an MIT sibling keeps its MIT notice and is recorded in [REUSE.md](../REUSE.md).
+Consequence: code doesn't move from here into an MIT sibling or into agent-kit without the owner's say. Code the owner
+copies in from her own siblings comes under this licence, with a row in [REUSE.md](../REUSE.md); code someone else
+wrote keeps its own licence notice.
 
 ## Contributions: a CLA, not a DCO
 

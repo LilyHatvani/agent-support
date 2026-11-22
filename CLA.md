@@ -27,8 +27,8 @@ Contributor. This agreement is for your protection as a Contributor as well as t
 users of the Work. It does not change your rights to use your own Contributions for any other purpose.
 
 You accept and agree to the following terms and conditions for Your Contributions (present and future) that you
-submit to the Licensor. Except for the license granted herein to the Licensor and recipients of software distributed
-by the Licensor, You reserve all right, title, and interest in and to Your Contributions.
+submit to the Licensor. Except for the licenses granted herein, You reserve all right, title, and interest in and to
+Your Contributions.
 
 **1. Definitions.**
 
@@ -52,9 +52,10 @@ on behalf of, the Licensor for the purpose of discussing and improving the Work,
 conspicuously marked or otherwise designated in writing by You as "Not a Contribution."
 
 **2. Grant of Copyright License.** Subject to the terms and conditions of this Agreement, You hereby grant to the
-Licensor and to recipients of software distributed by the Licensor a perpetual, worldwide, non-exclusive, no-charge,
-royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly
-perform, sublicense, and distribute Your Contributions and such derivative works.
+Licensor a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce,
+prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Your Contributions and such
+derivative works. Recipients of software distributed by the Licensor receive Your Contributions under the license the
+Licensor distributes them under.
 
 **3. Licensing Under Any Terms.** Without limiting section 2, the license You grant to the Licensor includes the right
 to license, sublicense and distribute Your Contributions, alone or as part of the Work or any derivative work, under
@@ -114,6 +115,11 @@ A pull request without a signature can still be discussed, but it isn't merged.
   assigns; "products owned or managed by the Foundation" becomes the Agent Support software.
 - The Foundation's promise to use contributions only in line with its nonprofit status is removed (the Licensor is not
   a nonprofit foundation).
+- The copyright license in section 2 is granted to the Licensor only, not also to "recipients of software distributed
+  by" her: a direct grant to every recipient would let anyone use contributed code commercially, around the project's
+  licence. Recipients get contributions under the licence the Licensor distributes them under. The patent license in
+  section 4 still reaches recipients, as in the original, so nobody using the software is exposed to a contributor's
+  patent claim.
 - Section 3 is new: it states that the Licensor may license contributions under any terms, commercial ones included,
   which the original's "sublicense" grant implies but doesn't spell out.
 - The reference to a separate Corporate CLA is removed from section 5 (renumbered from 4); there is none.

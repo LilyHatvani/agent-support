@@ -1,7 +1,7 @@
 # 0002 — Stack: the series' skeleton and the agent-kit packages
 
-Status: **accepted** as the default for the service (the series' stack, owner 2026-11-22). **Proposed:** the console
-framework, below. Versions are checked again before the code that uses them.
+Status: **accepted** as the series default for the service (the stack the owner set up Agent Blog on, 2026-11-22).
+**Proposed:** the console framework, below. Versions are checked again before the code that uses them.
 
 ## Decision
 

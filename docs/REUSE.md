@@ -13,8 +13,10 @@ not copied, and don't appear here.
   into `AgentSupport.*`, a host-specific name made generic, code dropped).
 - **Echo of Dreams' repository is private.** Its paths and commits don't resolve for readers outside the project;
   they're kept as provenance. This file is the only place they appear: CI's name check excepts it.
-- **The owner wrote the engine**, so it comes in under this repository's licence. Code copied from an MIT sibling
-  (Agent Blog, agent-kit) keeps its MIT notice in the file, and its row says so.
+- **What the owner holds the copyright in comes in under this repository's licence:** the engine, and code from her
+  own sibling repositories (Agent Blog, agent-kit), whatever licence those publish it under. Their rows name the
+  source so the origin stays checkable. **Code someone else wrote keeps its own licence notice** in the file, and its
+  row says so; before copying from a sibling, check that the lines copied have no outside contributor.
 - **Later fixes flow one way.** After the import, a fix lands here first. While Echo of Dreams still runs its in-tree
   engine (until AS2), a fix copied back names this repository's commit.
 
@@ -22,7 +24,10 @@ not copied, and don't appear here.
 
 | Here | From | Commit | Notes |
 | --- | --- | --- | --- |
-| `.gitattributes`, `.editorconfig`, `.gitignore` | [agent-blog](https://github.com/LilyHatvani/agent-blog) | `28d8f3772` | as is (MIT; settings files, no code) |
-| `server/Dockerfile`, `server/Directory.Build.props` version stamping, `global.json`, `.github/workflows/ci.yml` shape | agent-blog | `28d8f3772` | without Npgsql's system libraries (no database yet); the commit comes from a neutral `BUILD_SHA` build argument |
+| `.gitattributes`, `.editorconfig`, `.gitignore`, `.dockerignore` | [agent-blog](https://github.com/LilyHatvani/agent-blog) | `28d8f3772` | as is |
+| `global.json`, `server/Directory.Build.props` (version stamping), `server/Dockerfile` | agent-blog | `28d8f3772` | renamed; without Npgsql's system libraries (no database yet); the commit comes from a neutral `BUILD_SHA` build argument |
+| `server/AgentSupport.Api/Program.cs` (the port, `/healthz`, `/version`, `BuildInfo`), `appsettings.json`, `server/AgentSupport.slnx` | agent-blog `server/AgentBlog.Server/` | `28d8f3772` | only those parts; `/version` also returns the commit on its own |
+| `server/AgentSupport.Api.Tests/` (`HealthTests.cs`, the csproj and its package pins) | agent-blog `server/AgentBlog.Server.Tests/` | `28d8f3772` | a plain `WebApplicationFactory` instead of the database fixture; the version test also checks the commit |
+| `compose.yaml`, `.env.example`, `.github/workflows/ci.yml` (action pins included), the shape of `CONTRIBUTING.md` and `SECURITY.md` | agent-blog | `28d8f3772` | renamed; CI adds the name check and checks that `/version` names the commit; contributions take the CLA instead of the DCO |
 | `LICENSE` | [polyformproject/polyform-licenses](https://github.com/polyformproject/polyform-licenses) `PolyForm-Noncommercial-1.0.0.md` | `a2316cf` | unmodified (git blob `5ecc88cf`), with the Required Notice line above it |
 | `CLA.md` | the Apache Software Foundation's [Individual Contributor License Agreement V2.2](https://www.apache.org/licenses/icla.pdf) | V2.2 | adapted; the changes are listed at the end of the file |

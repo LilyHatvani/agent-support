@@ -50,7 +50,8 @@ accepted or proposed, and a proposed one names its default.
 This repository is **PolyForm Noncommercial 1.0.0**, source-available, not open source
 ([0004](docs/decisions/0004-release-and-licence.md)). The sibling repositories are MIT (Agent Blog, agent-kit) or GPL
 (Agent Ready).
-- Code copied **in** from an MIT sibling keeps its MIT notice, and the copy is recorded in [docs/REUSE.md](docs/REUSE.md).
+- Code copied **in** from the owner's own siblings comes under this licence (she holds its copyright), with a row in
+  [docs/REUSE.md](docs/REUSE.md). Code someone else wrote keeps its own licence notice in the file.
 - Code moves **out** of this repository into a sibling or into agent-kit only when the owner says so. The CLA makes
   that possible for contributions; it doesn't make it automatic.
 
