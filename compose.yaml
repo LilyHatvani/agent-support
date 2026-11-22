@@ -1,0 +1,36 @@
+# Local run and the simplest self-host: Postgres + the service.
+#   docker compose up --build
+# The Discord bot joins as a second service (the same image, AGENT_SUPPORT_ROLE=bot) in AS4.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-support-local-only}
+      POSTGRES_DB: support
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U support"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  support:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      args:
+        BUILD_SHA: ${BUILD_SHA:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Read from AS1, when the service migrates its schema at boot; AS0's hello-world doesn't connect yet.
+      DATABASE_URL: postgresql://support:${POSTGRES_PASSWORD:-support-local-only}@postgres:5432/support
+      Support__PublicUrl: ${SUPPORT_PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:

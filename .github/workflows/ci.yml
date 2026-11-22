@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - run: dotnet test --solution server/AgentSupport.slnx
+
+  names:
+    name: no host product's name in the code
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: types, routes, columns and tools name no host product (docs/REUSE.md keeps provenance)
+        run: |
+          paths=(server compose.yaml .env.example)
+          # Words in any case, then identifiers that embed the short name: EodThing, IEodThing, eod_thing, EOD_THING.
+          if git grep -nIiE 'echo ?of ?dreams|echo-of-dreams|\beod\b' -- "${paths[@]}" \
+            || git grep -nIE '\b(Eod|EOD)[A-Z_]|\beod_|_eod\b|[a-zA-Z]Eod[A-Z]' -- "${paths[@]}"; then
+            echo "A host product's name is in the code. Make it configuration or a generic name (CLAUDE.md)."
+            exit 1
+          fi
+
+  image:
+    name: image builds, boots and answers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BUILD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker compose up -d --build --wait postgres
+      - run: docker compose up -d --build support
+      - name: the image answers /healthz, and /version names this commit
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS localhost:8080/healthz; then
+              echo
+              version=$(curl -fsS localhost:8080/version)
+              echo "$version"
+              [[ "$version" == *"\"commit\":\"$BUILD_SHA\""* ]] && exit 0
+              echo "/version doesn't name $BUILD_SHA"
+              break
+            fi
+            sleep 1
+          done
+          docker compose logs support
+          exit 1
+      - if: always()
+        run: docker compose down -v

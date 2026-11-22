@@ -1,0 +1,19 @@
+<Project>
+
+  <!-- Build version: nobody bumps versions by hand, CI counts (agent-blog's pattern). The release workflow sets
+       SUPPORT_BUILD_NUMBER and SUPPORT_BUILD_SHA; a local build is 0.1.0-dev. -->
+  <PropertyGroup>
+    <SupportVersionPrefix>0.1</SupportVersionPrefix>
+    <Version Condition="'$(SUPPORT_BUILD_NUMBER)' != ''">$(SupportVersionPrefix).$(SUPPORT_BUILD_NUMBER)</Version>
+    <Version Condition="'$(SUPPORT_BUILD_NUMBER)' == ''">$(SupportVersionPrefix).0-dev</Version>
+    <SourceRevisionId Condition="'$(SUPPORT_BUILD_SHA)' != ''">$(SUPPORT_BUILD_SHA)</SourceRevisionId>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>
