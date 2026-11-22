@@ -1,0 +1,61 @@
+# 0003 — This repository is the engine's home; the engine comes in as a clean import
+
+Status: **proposed** · default if nobody answers: **A**, below. The direction (one engine, run hosted and self-hosted)
+is the owner's (2026-11-22, [0005](0005-hosted-and-self-hosted.md)); where the code lives is this record.
+
+## Question
+
+The ticket engine exists: Echo of Dreams built it for its own support and for Discord communities, multi-tenant from
+the start, with an audience projection, a status machine, an outbox per transport, attachments, erasure and legal
+holds. It lives in Echo of Dreams' private repository. How does it become this product without two engines drifting
+apart?
+
+## Options
+
+| Option | How Echo of Dreams runs the engine | For | Against |
+| --- | --- | --- | --- |
+| **A. This repository is the home; Echo of Dreams runs the released image and uses NuGet packages** | its support service deploys `ghcr.io/lilyhatvani/agent-support:<version>`; its callers reference `AgentSupport.Client` and `AgentSupport.Discord` from nuget.org | hosted and self-hosted are literally the same artifact; the boundary is a repository boundary; public packages need no token anywhere | a change across the engine and Echo of Dreams is two releases, engine first |
+| B. This repository is the home; Echo of Dreams vendors the source with a sync check | Echo of Dreams builds from vendored files pinned to a tag | one gate tests both together | hosted no longer runs the released image; two copies of the code |
+| C. A subtree of Echo of Dreams' repository pushed here | edited there, published here | one place to edit | a private history and its messages leak into public history |
+| D. Start fresh here from the engine's design | Echo of Dreams keeps its own engine | clean code | two engines that drift; the extraction isn't done |
+
+## Decision (proposed)
+
+**A.** After the import, this repository is the only place the engine, its schema, the MCP door, sign-in, the console
+and the Discord transport are edited. Echo of Dreams keeps only what is Echo of Dreams': its adapter (who a person is
+to its support), its own support console, its one-time migrator for legacy tickets, its bot's host, and the deployment
+setting that pins the image version. **B** is the fallback if the owner wants one gate to test engine and platform
+changes in one commit; it gives up "hosted runs the released image", so it isn't the default.
+
+## How the code moves (AS1)
+
+- **A clean import, not history.** The engine is copied from one pinned commit of Echo of Dreams, taken after its own
+  support has moved onto the engine (its support cutover), renamed into `AgentSupport.*`, and each file's source is
+  recorded in [REUSE.md](../REUSE.md). Echo of Dreams' repository is private, so its history and commit messages never
+  come here; provenance lives in REUSE.md's commit column. This repository's history starts at the import.
+- **Generic where it was specific.** What named the original host becomes configuration: a trusted issuer (JWKS URL +
+  issuer) instead of a fixed one; an `integrated` tenant kind for a tenant whose people and capabilities come from an
+  adapter URL; callers declared in configuration with their route sets; a small logging seam instead of the host's
+  logging library; the product's own migrator. Behaviour stays identical for the existing tenant, and its tests come
+  across and pass against the generic names.
+- **One writer during the move.** From the import commit until Echo of Dreams runs the image (AS2), the engine files in
+  Echo of Dreams are frozen, checked by a hash. A fix the engine needs in that window lands here first and is copied
+  back with its commit named.
+
+## The schema after the move
+
+- The service migrates its own schema at boot, numbered run-once files, inside a configurable schema name (default
+  `support`). The same image runs in its own Postgres (the template) or inside an operator's existing database
+  (hosted), with no data move.
+- **Adoption:** migration `0001` is the exact schema at the import commit. On a database that already has that schema
+  at that shape, the migrator checks a fingerprint of the catalog and records `0001` as applied instead of running it.
+  A mismatch stops the boot and names the difference; nothing is half-applied.
+- **The rename** of host-specific values to the generic ones is migration `0002`: accept both, update the rows, drop
+  the old values, in one transaction. It runs on live data at AS2, so it is rehearsed on a restored copy first.
+- **Roles:** a schema-owner login for migrations and a runtime login limited to the engine's functions. On the template
+  both come from Railway's Postgres.
+
+## What this means before the import
+
+Nothing from the engine is in this repository yet, and nothing goes in before AS1. Until then this repository holds the
+charter, the decisions, the roadmap and the hello-world service that proves the image and CI.

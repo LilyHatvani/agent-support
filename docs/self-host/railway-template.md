@@ -1,0 +1,85 @@
+# Railway template: what "Deploy on Railway" will set up
+
+Status: **planned, not yet published.** **Waits on:** AS4 (the bot) and AS5 (the MCP door), then AS7 publishes it with
+the first released image ([0004](../decisions/0004-release-and-licence.md)). Until then there is no template and no
+image to deploy.
+
+## Services
+
+| Service | Source | Settings |
+| --- | --- | --- |
+| `Postgres` | Railway's Postgres | defaults, with its volume |
+| `attachments` | a Railway bucket | defaults. Without it, uploads are off and the console says so where people would attach |
+| `support` | image `ghcr.io/lilyhatvani/agent-support:<version>` | the desk, the console, the MCP door and the workers in one process; healthcheck `/healthz`; a generated public domain; 1 replica |
+| `bot` | the same image, `AGENT_SUPPORT_ROLE=bot` | the Discord gateway; no public domain; 1 replica (a gateway session is one connection per application); healthcheck `/healthz` on its private port |
+
+Two services, not one: a bot outage must not take the web desk with it, and the gateway is a singleton while the desk
+is not.
+
+## Variables on `support`
+
+| Variable | Template value | Why |
+| --- | --- | --- |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` | the schema owner's connection; the service migrates with it at boot |
+| `Support__PublicUrl` | `https://${{RAILWAY_PUBLIC_DOMAIN}}` | links, OAuth redirect URIs, the MCP issuer |
+| `Support__SetupToken` | `${{secret(64, "abcdef0123456789")}}` | claims the instance for its owner at first sign-in, then burns; a new value reopens setup (recovery) |
+| `Support__Secrets__MasterKey` | `${{secret(64, "abcdef0123456789")}}` | seals stored credentials; never in an export |
+| `Support__Bot__CallerSecret` | `${{secret(64, "abcdef0123456789")}}` | the bot's credential on the private bot routes |
+| `Support__Bucket__*` | references to `attachments`' variables | by reference, so a credential reset needs no edit |
+| `Support__Auth__Discord__ClientId`, `Support__Auth__Discord__ClientSecret` | empty, described as "from your Discord application; setup shows where" | sign-in for owners, staff and requesters |
+| `Support__Auth__Google__ClientId`, `Support__Auth__Google__ClientSecret` | empty, optional | a second way in for the owner |
+| `Support__Proxy__ForwardedForHops` | `1` | per-client rate limits behind Railway's proxy |
+
+## Variables on `bot`
+
+| Variable | Template value | Why |
+| --- | --- | --- |
+| `AGENT_SUPPORT_ROLE` | `bot` | the image's bot entrypoint |
+| `Support__ApiUrl` | `http://${{support.RAILWAY_PRIVATE_DOMAIN}}:8080` | private network only; the bot routes are refused on the public domain |
+| `Support__Bot__CallerSecret` | `${{support.Support__Bot__CallerSecret}}` | the same secret, by reference |
+| `Discord__ApplicationId`, `Discord__BotToken` | empty, described | the bot waits, healthy, saying in its log and on the setup page that it has no token yet |
+
+**Never** hard-code a credential in the template: every secret comes from `secret()`. Every variable the deploy screen
+shows may be left empty. **The deploy goes green with nothing filled in**, and the setup page takes over.
+
+## First run
+
+1. **Deploy** from the button. Nothing needs filling in.
+2. **Open the generated domain.** The setup page shows a checklist, each line checked live, with copy buttons for the
+   exact values:
+   - Create a Discord application (a link straight to the developer portal). Copy its Application ID and OAuth2 client
+     secret into the two `support` variables, and add the redirect URI the page shows
+     (`<public url>/api/auth/discord/callback`).
+   - On the application's Bot tab, reset and copy the token into `bot`'s `Discord__BotToken`, copy the Application ID
+     into `Discord__ApplicationId`, and turn on the **Message Content** intent. It is a privileged intent; the page
+     links Discord's rule for when it needs review rather than stating it.
+   - Railway redeploys the services whose variables changed; each line turns green as it answers.
+3. **Sign in with Discord** and enter the setup token (in Railway's Variables tab for `support`). The instance is now
+   yours.
+4. **Invite the bot** with the link the page builds (`bot` + `applications.commands`, only the permissions the ticket
+   features need). The bot posts one welcome message and points at `/setup`.
+5. **Set up and open a ticket:** `/setup` in Discord or Settings in the console (categories, the support role, the
+   panel channel), then the panel's **Create ticket** button.
+
+The Discord portal steps are Discord's and can't be shortened from here; the page cuts what it can (direct links, exact
+values, a live check per line) and says what each value is for.
+
+## Updates
+
+- Railway's template-update notices reach only services built from a GitHub repository; image services don't get
+  them. Image services do get **Auto Updates**: GHCR is a supported registry, and a semver tag moves to newer patch or
+  minor versions inside a maintenance window you pick.
+- **So:** turn on Auto Updates ("minor updates and patches", with a window) on `support` and `bot`. The new image
+  migrates its schema at boot. The template overview and the setup page say this, since it's a setting you turn on.
+- Within a major version, migrations are additive and the previous minor version runs on the new schema, so a Railway
+  rollback to the last image works. A breaking schema change is a new major version, which Auto Updates never picks up.
+- Postgres itself isn't updated by the template; Railway's Postgres service has its own.
+- **To check at AS7:** whether a template can preset Auto Updates, and whether the template composer accepts a bucket.
+
+## Listing
+
+| Field | Text |
+| --- | --- |
+| Name | Agent Support |
+| Short description | A ticket desk for your Discord server that your AI can work in, over MCP. |
+| Category | picked from Railway's list at publish (Bots or Other) |
