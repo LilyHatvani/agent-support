@@ -253,7 +253,8 @@ verified now, and the AS3b milestone (also in [ROADMAP.md](../ROADMAP.md)), whic
       "The demo is over."
 - [x] With the demo off, the about page sets no cookie for a visitor holding an old demo cookie, and their next demo
       page still answers 401 "The demo is over."
-- [x] Opening the demo is limited per client; past the limit it answers 429, and another client is unaffected, also
+- [x] Opening the demo is limited per client; past the limit it answers 429 with a page saying to try again in a
+      minute, and another client is unaffected, also
       behind a proxy whose hop changes (keyed on `Support__Proxy__ClientIpHeader`) and for an IPv6 network (by /64).
 
 **Invariants:**

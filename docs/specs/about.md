@@ -96,7 +96,7 @@ on a phone:
 1. **When it ships.** With AS7, because its install section is the published template and a stranger should never be
    invited to install a half-finished product. **Default:** with AS7. The alternative is an earlier page without the
    install section, at AS3b, so the demo has a home sooner. **Built now** with the pre-release wording, on the owner's
-   request for the presentation page; when it goes public is the owner's call (Relay eod-525 Q7).
+   request for the presentation page; when it goes public is the owner's call.
 2. **The cost line.** A measured monthly range on Railway for a small community. **Default:** measured on the AS7
    test deploy and stated as a range with the date it was measured; dropped if the measurement can't be made honestly.
 

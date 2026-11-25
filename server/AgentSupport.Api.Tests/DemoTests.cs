@@ -134,6 +134,18 @@ public sealed class DemoTests
     }
 
     [Fact]
+    public async Task With_the_about_page_off_the_demo_s_footer_points_at_the_repository()
+    {
+        await using var host = new TestHost(On, ("Support:About:Enabled", "false"));
+        var staff = await host.StaffGuestAsync();
+        var inbox = await staff.GetStringAsync("/demo/inbox", Ct);
+        Assert.Contains("href=\"https://github.com/LilyHatvani/agent-support\">Runs Agent Support", inbox);
+        var leave = await staff.PostAsync("/demo/leave", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, leave.StatusCode);
+        Assert.Contains("You left the demo", await leave.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
     public async Task Nobody_but_a_demo_guest_reaches_the_sample()
     {
         await using var host = new TestHost(On);
@@ -527,7 +539,10 @@ public sealed class DemoTests
         await using var host = new TestHost(On, ("Support:Demo:OpensPerMinute", "2"), ("Support:Proxy:ForwardedForHops", "1"));
         for (var i = 0; i < 2; i++)
             Assert.Equal(HttpStatusCode.Redirect, (await host.Browser("203.0.113.1").GetAsync("/demo", Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.Browser("203.0.113.1").GetAsync("/demo/member", Ct)).StatusCode);
+        var refused = await host.Browser("203.0.113.1").GetAsync("/demo/member", Ct);
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Contains("Try again in a minute", await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("60", refused.Headers.RetryAfter?.Delta?.TotalSeconds.ToString());
         // Another client is unaffected.
         Assert.Equal(HttpStatusCode.Redirect, (await host.Browser("203.0.113.2").GetAsync("/demo", Ct)).StatusCode);
     }

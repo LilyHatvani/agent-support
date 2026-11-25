@@ -42,6 +42,8 @@ public static class DemoSession
     public const string Updated = "The demo was updated. Open it again.";
 
     public const string Ended = "The demo session ended. Open it again.";
+    public const string TooMany =
+        "The demo was opened many times from here in the last minute. Try again in a minute: there is nothing to lose by waiting.";
 
     private const string EndedItem = "demo.ended";
     private const string GuestItem = "demo.guest";
@@ -90,6 +92,17 @@ public static class DemoSession
         services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            // Past the limit the visitor is told, in words, to come back in a minute; nothing is lost by waiting.
+            o.OnRejected = (context, ct) =>
+            {
+                var response = context.HttpContext.Response;
+                response.ContentType = "text/html; charset=utf-8";
+                response.Headers.RetryAfter = "60";
+                NoIndex(response);
+                ApplyHeaders(response);
+                return new ValueTask(response.WriteAsync(Page("Try again in a minute", TooMany,
+                    $"<main class=\"plain\"><h1>Try again in a minute</h1><p>{H(TooMany)}</p></main>"), ct));
+            };
             o.AddPolicy(OpenPolicy, ctx =>
             {
                 var perMinute = Math.Max(1,
