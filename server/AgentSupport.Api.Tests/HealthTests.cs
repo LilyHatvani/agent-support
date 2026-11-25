@@ -26,7 +26,10 @@ public sealed class HealthTests(WebApplicationFactory<Program> factory) : IClass
 
         var body = await client.GetFromJsonAsync<VersionBody>("/version", TestContext.Current.CancellationToken);
 
-        Assert.StartsWith("0.1.", body?.Version);
+        // The shape, not a number: where the version comes from (the build, a release tag) is decided once, elsewhere.
+        // Semver core, an optional pre-release (-dev locally), then '+' and the commit when the build knows one (the
+        // SDK adds git's HEAD; the image build passes BUILD_SHA).
+        Assert.Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9a-f]{7,40})?$", body?.Version);
         // The commit is whatever follows the version's '+', or absent when the build wasn't told one.
         var plus = body!.Version.IndexOf('+');
         Assert.Equal(plus >= 0 ? body.Version[(plus + 1)..] : null, body.Commit);

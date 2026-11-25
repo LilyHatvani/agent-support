@@ -31,14 +31,62 @@ jobs:
     name: no host product's name in the code
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # The spec is the sample lists in the first step: every NAMED sample must match, no NEAR_MISS may.
+      # Words, any case: the short name between non-alphanumerics (eod, EOD, tenant_eod_id, SUPPORT_EOD_URL,
+      # /api/eod/) and the long name with any or no separators (echo of dreams, echo_of_dreams, EchoOfDreams).
+      NAMES_WORDS: '(^|[^A-Za-z0-9])eod([^A-Za-z0-9]|$)|echo([[:space:]_.+-]|%20|&nbsp;)*of([[:space:]_.+-]|%20|&nbsp;)*dreams'
+      # Identifiers that embed the short name, case-sensitive so ordinary words pass: it starts a word or a snake
+      # segment (eodThing, Eodthing, EoDThing, EODThing, IEOD, IEODService, eod2), or it follows a letter or
+      # digit as a capitalised segment (IEodThing, IEoDService, isEodtenant, myEODThing). An all-caps run with the
+      # short name inside (MYEOD_URL) can't be told from GEODATA by a pattern; the surface test at AS1 covers it.
+      NAMES_IDENTS: '(^|[^A-Za-z0-9])I?(eod|Eod|EoD|EOD)|[A-Za-z0-9]Eo[dD]|[a-z0-9]EOD'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: types, routes, columns and tools name no host product (docs/REUSE.md keeps provenance)
+      - name: the patterns catch every named sample and pass every near miss
         run: |
-          paths=(server compose.yaml .env.example)
-          # Words in any case, then identifiers that embed the short name: EodThing, IEodThing, eod_thing, EOD_THING.
-          if git grep -nIiE 'echo ?of ?dreams|echo-of-dreams|\beod\b' -- "${paths[@]}" \
-            || git grep -nIE '\b(Eod|EOD)[A-Z_]|\beod_|_eod\b|[a-zA-Z]Eod[A-Z]' -- "${paths[@]}"; then
+          named=(eod EOD eodThing Eodthing eodTenantId eod_thing EOD_THING EodThing IEodThing isEodtenant myEODThing
+                 tenant_eod_id SUPPORT_EOD_URL eod2 Eod.Thing /api/eod/x EoDThing IEoDService myEoDThing EoDs_own
+                 IEODService 'echo of dreams' 'echo  of dreams' echo_of_dreams echo__of__dreams echo.of.dreams
+                 Echo-of-Dreams EchoOfDreams ECHO_OF_DREAMS echoofdreams.eu IEOD IEOD_SERVICE echo%20of%20dreams
+                 'Echo&nbsp;of&nbsp;Dreams' $'Echo\tof\tDreams')
+          near_miss=(geodesic Theodore TheodoreBot videodecoder VideoDecoder VIDEODECODER GeoDecoder rodeo periodic
+                     periodEnd GeoData GEODATA Geode deodorant Neodymium NEODYMIUM MacLeod McLEOD useODBC episode
+                     'echo of a dream')
+          # Outside the checkout: git grep --no-index refuses a path outside the directory it runs in.
+          cd "$RUNNER_TEMP"
+          set +e
+          hit() {
+            printf '%s\n' "$1" > names-sample.txt
+            git grep --no-index -qiE "$NAMES_WORDS" -- names-sample.txt; local words=$?
+            git grep --no-index -qE "$NAMES_IDENTS" -- names-sample.txt; local idents=$?
+            # Exit 1 is no match; above 1 means git grep couldn't search, which must not read as a pass.
+            if (( words > 1 || idents > 1 )); then echo "git grep failed on '$1' ($words, $idents)."; exit 2; fi
+            (( words == 0 || idents == 0 ))
+          }
+          bad=0
+          for s in "${named[@]}"; do hit "$s" || { echo "the patterns miss '$s'"; bad=1; }; done
+          for s in "${near_miss[@]}"; do ! hit "$s" || { echo "the patterns flag '$s', an ordinary word"; bad=1; }; done
+          exit "$bad"
+      - name: types, routes, columns and tools name no host product (prose and docs/REUSE.md keep provenance)
+        run: |
+          # Every tracked file except prose, this workflow (it spells the patterns) and lock files (their base64
+          # hashes can spell the short name by chance). File contents first, then the paths themselves.
+          scope=(. ':!docs' ':!*.md' ':!.github/workflows/ci.yml' ':!*.lock' ':!*package-lock.json'
+                 ':!*packages.lock.json' ':!*-lock.yaml' ':!*shrinkwrap.json')
+          set +e
+          git grep -nIiE "$NAMES_WORDS" -- "${scope[@]}"; words=$?
+          git grep -nIE "$NAMES_IDENTS" -- "${scope[@]}"; idents=$?
+          set -e
+          # git grep exits 1 for no match and above 1 when it couldn't search; the latter must not read as clean.
+          if (( words > 1 || idents > 1 )); then echo "git grep failed ($words, $idents)."; exit 2; fi
+          # quotePath off, or a path with a non-ASCII byte before the name is listed as octal digits and slips past.
+          paths=$(git -c core.quotePath=false ls-files -- "${scope[@]}")
+          # The patterns already searched cleanly above, so grep's exit 1 here only means no named path.
+          named_paths=$( { grep -iE "$NAMES_WORDS" <<<"$paths" || true; grep -E "$NAMES_IDENTS" <<<"$paths" || true; } \
+            | sort -u)
+          if [[ -n "$named_paths" ]]; then echo "$named_paths"; words=0; fi
+          if (( words == 0 || idents == 0 )); then
             echo "A host product's name is in the code. Make it configuration or a generic name (CLAUDE.md)."
             exit 1
           fi
@@ -49,8 +97,21 @@ jobs:
     timeout-minutes: 15
     env:
       BUILD_SHA: ${{ github.sha }}
+      # The override sets PORT to a port nothing else listens on (I1): if the service ignored PORT (Railway's way),
+      # it would listen on ASPNETCORE_HTTP_PORTS' 8080 inside the container and the curl below would fail.
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: a CI-only compose override sets PORT=8081
+        run: |
+          cat > compose.ci.yaml <<'YAML'
+          services:
+            support:
+              environment:
+                PORT: "8081"
+              ports: !override
+                - "8080:8081"
+          YAML
       - run: docker compose up -d --build --wait postgres
       - run: docker compose up -d --build support
       - name: the image answers /healthz, and /version names this commit
@@ -68,5 +129,16 @@ jobs:
           done
           docker compose logs support
           exit 1
+      - name: the image carries the LICENSE with its Required Notice, and the licence label
+        run: |
+          docker compose cp support:/app/LICENSE "$RUNNER_TEMP/image-LICENSE"
+          cmp LICENSE "$RUNNER_TEMP/image-LICENSE"
+          head -1 "$RUNNER_TEMP/image-LICENSE" | grep '^Required Notice:'
+          # cp reads as root; the service's own user must be able to read it too.
+          docker compose exec -T support head -1 /app/LICENSE | grep '^Required Notice:'
+          label=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.licenses" }}' \
+            "$(docker compose ps -q support)")
+          echo "org.opencontainers.image.licenses=$label"
+          [[ "$label" == "PolyForm-Noncommercial-1.0.0" ]]
       - if: always()
         run: docker compose down -v

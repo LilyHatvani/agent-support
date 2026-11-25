@@ -22,6 +22,9 @@ RUN dotnet publish server/AgentSupport.Api/AgentSupport.Api.csproj -c Release -o
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 COPY --from=build /app/publish .
+# The licence travels with the image: the PolyForm text with its Required Notice, and the OCI licence label.
+COPY LICENSE /app/LICENSE
+LABEL org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 
 # The base image's non-root user.
 USER $APP_UID
