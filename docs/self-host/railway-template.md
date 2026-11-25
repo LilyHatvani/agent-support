@@ -67,12 +67,16 @@ values, a live check per line) and says what each value is for.
 ## Updates
 
 - Railway's template-update notices reach only services built from a GitHub repository; image services don't get
-  them. Image services do get **Auto Updates**: GHCR is a supported registry, and a semver tag moves to newer patch or
-  minor versions inside a maintenance window you pick.
-- **So:** turn on Auto Updates ("minor updates and patches", with a window) on `support` and `bot`. The new image
-  migrates its schema at boot. The template overview and the setup page say this, since it's a setting you turn on.
-- Within a major version, migrations are additive and the previous minor version runs on the new schema, so a Railway
-  rollback to the last image works. A breaking schema change is a new major version, which Auto Updates never picks up.
+  them. Image services do get **Auto Updates**: GHCR is a supported registry, and a semver tag moves to newer versions
+  inside a maintenance window you pick, either "patches only" or "minor updates and patches".
+- **So:** turn on Auto Updates on `support` and `bot`, with a window: **"patches only" until 1.0**, since before 1.0 a
+  minor version may break; "minor updates and patches" from 1.0. The new image migrates its schema at boot. The
+  template overview and the setup page say this, since it's a setting you turn on.
+- **The additive rule starts at 1.0:** from 1.0.0, within a major version, migrations are additive and the previous
+  minor version runs on the new schema, so a Railway rollback to the last image works. A breaking schema change is a
+  new major version, which Auto Updates never picks up. Migration `0002` is a one-way cutover; after it commits,
+  rollback means restoring the rehearsed backup (on Echo of Dreams' database, the only live one it meets). The template
+  ships an image that carries `0002`, so a fresh template install runs it on an empty schema ([0003](../decisions/0003-home-and-engine-import.md#the-schema-after-the-move)).
 - Postgres itself isn't updated by the template; Railway's Postgres service has its own.
 - **To check at AS7:** whether a template can preset Auto Updates, and whether the template composer accepts a bucket.
 
@@ -83,3 +87,7 @@ values, a live check per line) and says what each value is for.
 | Name | Agent Support |
 | Short description | A ticket desk for your Discord server that your AI can work in, over MCP. |
 | Category | picked from Railway's list at publish (Bots or Other) |
+| Overview, licence line | Source-available, free for noncommercial use, under the PolyForm Noncommercial License 1.0.0. Commercial use, such as selling hosting of it, needs a licence from the owner (see the README). |
+
+The overview also carries the Auto Updates step from [Updates](#updates). The image carries the same licence:
+`/app/LICENSE`, with its Required Notice, and the `org.opencontainers.image.licenses` label.

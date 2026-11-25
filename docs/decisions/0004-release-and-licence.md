@@ -35,7 +35,15 @@ wrote keeps its own licence notice.
 
 - **History is public**, so commit addresses are public. Commits use a GitHub `noreply` address, never a personal one.
 - **Releases:** a container image on GHCR, `ghcr.io/lilyhatvani/agent-support`, with semver tags, built by a release
-  workflow on a tag. Build numbers are counted by CI (`server/Directory.Build.props`); `/version` names the version and
-  the commit. The Railway template pins an exact tag, so a stranger never deploys an unreleased commit.
-- **Within a major version, migrations are additive** and the previous minor version runs against the new schema, so
-  rolling back to the last image works. A breaking schema change is a major version.
+  workflow on a tag. **The version comes from the git tag** (`vX.Y.Z` builds `X.Y.Z`); `/version` names the version
+  and the commit. The release workflow is still to come ([ROADMAP](../ROADMAP.md) AS1); until it lands,
+  `server/Directory.Build.props` still carries the earlier build-number counter, which the workflow replaces. The
+  Railway template pins an exact tag, so a stranger never deploys an unreleased commit.
+- **Auto Updates track patch-only until 1.0.** Before 1.0 a minor version may break, so a self-hosted instance takes
+  patches on its own, and moving to a new minor version is its owner's step.
+- **The additive rule starts at 1.0.** From 1.0.0, within a major version, migrations are additive and the previous
+  minor version runs against the new schema, so rolling back to the last image works. A breaking schema change is a
+  major version.
+- **0002 is a one-way cutover; after it commits, rollback means restoring the rehearsed backup**
+  ([0003](0003-home-and-engine-import.md#the-schema-after-the-move)). It meets live data on Echo of Dreams' database at
+  AS2, and on no other as long as no build carries `0001` without `0002`.
