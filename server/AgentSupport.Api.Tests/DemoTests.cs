@@ -392,6 +392,8 @@ public sealed class DemoTests
             ("/demo", $"{DemoSession.CookieName}=garbage", "/demo/inbox"),
             ("/demo/member", SealedCookie(host, DemoSession.StaffGuest, "0-old", DateTimeOffset.UtcNow.AddHours(1)), "/demo/member/tickets"),
             ("/demo", SealedCookie(host, DemoSession.MemberGuest, DemoSample.Version, DateTimeOffset.UtcNow.AddMinutes(-5)), "/demo/inbox"),
+            ("/demo/", $"{DemoSession.CookieName}=garbage", "/demo/inbox"),
+            ("/demo/member/", $"{DemoSession.CookieName}=garbage", "/demo/member/tickets"),
         };
         foreach (var (path, cookie, landing) in cases)
         {
@@ -418,6 +420,11 @@ public sealed class DemoTests
     [InlineData("X-Real-IP", "not-an-address", "203.0.113.5")]
     [InlineData("X-Real-IP", "2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64")]
     [InlineData("X-Real-IP", "::ffff:198.51.100.4", "198.51.100.4")]
+    [InlineData("X-Real-IP", "198.51.100.1:443", "198.51.100.1")]
+    [InlineData("X-Real-IP", "198.51.100.1,", "198.51.100.1")]
+    [InlineData("X-Real-IP", "[2001:db8::1]:443", "2001:db8::/64")]
+    [InlineData("X-Real-IP", "fe80::1%eth0", "fe80::/64")]
+    [InlineData("X-Real-IP", " , ", "203.0.113.5")]
     public void The_rate_limit_keys_on_the_client_the_operator_trusts(string? header, string value, string expected)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(
@@ -429,6 +436,37 @@ public sealed class DemoTests
         ctx.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.5");
         ctx.Request.Headers["X-Real-IP"] = value;
         Assert.Equal(expected, DemoSession.ClientKey(ctx));
+    }
+
+    [Fact]
+    public void Repeated_header_lines_key_on_the_nearest_proxy_s_value()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            [new KeyValuePair<string, string?>("Support:Proxy:ClientIpHeader", "X-Real-IP")]).Build();
+        var ctx = new DefaultHttpContext { RequestServices = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider() };
+        ctx.Request.Headers["X-Real-IP"] = new Microsoft.Extensions.Primitives.StringValues(["9.9.9.9", "5.6.7.8"]);
+        Assert.Equal("5.6.7.8", DemoSession.ClientKey(ctx));
+    }
+
+    [Fact]
+    public async Task A_dead_demo_cookie_never_refuses_anything_outside_the_demo_and_a_live_one_is_never_renewed()
+    {
+        await using var host = new TestHost(On);
+        var expired = SealedCookie(host, DemoSession.StaffGuest, DemoSample.Version, DateTimeOffset.UtcNow.AddMinutes(-1));
+        // Outside the demo the dead cookie is ignored: the ordinary answer, no demo reason, no cookie change.
+        var outside = await WithCookieAsync(host, HttpMethod.Post, "/nowhere", expired);
+        Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+        Assert.False(outside.Headers.Contains("Set-Cookie"));
+
+        var live = SealedCookie(host, DemoSession.StaffGuest, DemoSample.Version, DateTimeOffset.UtcNow.AddHours(1));
+        var read = await WithCookieAsync(host, HttpMethod.Get, "/demo/inbox", live);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        Assert.False(read.Headers.Contains("Set-Cookie"));
+
+        var leave = await WithCookieAsync(host, HttpMethod.Post, "/demo/leave", live);
+        var cleared = leave.Headers.GetValues("Set-Cookie").Single();
+        Assert.Contains("expires=Thu, 01 Jan 1970", cleared);
+        Assert.DoesNotContain("max-age", cleared, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

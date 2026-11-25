@@ -164,9 +164,9 @@ What is built now is the part that survives AS3 unchanged, plus preview pages th
 | The setting | `Support__Demo__Enabled`, read on every request; off by default | the same |
 | The guests | `staff-guest` and `member-guest` of provider `demo`, in a signed cookie `__Host-support-demo` (Secure, HttpOnly, `Path=/`, no `Domain`, SameSite Lax); the session lasts two hours, not sliding, and the cookie a day, so an ended session still reaches the server and is told why; the cookie is the session, so a visit stores nothing | the same guests as identity rows of the `demo` tenant, behind AS3's sessions |
 | The guard | one middleware after authentication and before every endpoint: a demo session's request that isn't `GET` or `HEAD` answers 403 `demo` with the reason, on every route mapped or not, except `POST /demo/leave`; problem JSON for a script, a page with the reason for a form posted with scripts off | the same guard at AS3's session layer |
-| Off ends it | `/demo` and `/demo/member` not found; a demo session's next request on `/demo…` or any write answers 401 "The demo is over." and the cookie is deleted; elsewhere (the about page) the cookie is left alone and ignored, so the next demo page still says why | the same |
+| Off ends it | `/demo` and `/demo/member` not found; a demo session's next request on `/demo…` answers 401 "The demo is over." and the cookie is deleted; anywhere else the dead cookie is ignored and left alone (the about page sets no cookie, and nothing outside the demo is ever refused for a demo reason), so the next demo page still says why | the same |
 | Sample version | `DemoSample.Version`; a session opened on another version is signed out with "The demo was updated. Open it again." | the seed version of the demo tenant |
-| A deploy | the cookie is sealed with the service's Data Protection keys, which a replaced container doesn't keep; a cookie that no longer opens (new keys, or expired) answers 401 "The demo session ended. Open it again." on a demo page or a write | sessions are rows and keys live in the database, so a visit survives a deploy (the glitch table below) |
+| A deploy | the cookie is sealed with the service's Data Protection keys, which a replaced container doesn't keep; a cookie that no longer opens (new keys, or expired) answers 401 "The demo session ended. Open it again." on a demo page, and opening the demo replaces it in one step | sessions are rows and keys live in the database, so a visit survives a deploy (the glitch table below) |
 | Who sees the guest | the demo scheme is never the default: the guard authenticates the demo cookie by name and keeps the guest apart from the request's user, so no endpoint but the demo's pages ever sees one | the same |
 | The sample | `DemoSample` in code: The Workbench, six tickets (one per status, one with a reopen request), three categories (one inactive), canned texts, the Discord settings with ids that aren't snowflakes, two files embedded in the image. Immutable, and its times are relative to now, so it doesn't age | written once per seed version as a tenant of kind `demo` (open point 4) |
 | The pages | server-rendered preview pages: staff `/demo/inbox`, `/demo/inbox/{n}`, `/demo/settings`; member `/demo/member/tickets`, `/demo/member/tickets/{n}`, `/demo/member/new`; files at `/demo/files/{n}/{file}`. Each answers only its own guest; to anyone else every one is "not found" | the console itself, as each guest |
@@ -247,7 +247,8 @@ verified now, and the AS3b milestone (also in [ROADMAP.md](../ROADMAP.md)), whic
       next request on the demo answers 401 "The demo is over."
 - [x] A session opened on another sample version answers 401 "The demo was updated. Open it again."
 - [x] A cookie the service can no longer open (a deploy replaced its keys, or it expired) answers 401 "The demo session
-      ended. Open it again." on a demo page or a write, never a bare not found.
+      ended. Open it again." on a demo page, never a bare not found; outside the demo it is ignored, so nothing else is
+      refused for a demo reason.
 - [x] Opening the demo (`/demo`, `/demo/member`) with a dead cookie replaces it in one step; with the demo off it says
       "The demo is over."
 - [x] With the demo off, the about page sets no cookie for a visitor holding an old demo cookie, and their next demo

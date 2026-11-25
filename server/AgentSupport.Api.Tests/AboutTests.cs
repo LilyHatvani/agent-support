@@ -170,6 +170,9 @@ public sealed class AboutTests
     [InlineData("/\t/evil.example")]
     [InlineData("/\n/evil.example")]
     [InlineData("/\r/evil.example")]
+    [InlineData("/\u0000/x")]
+    [InlineData("/\u007F/x")]
+    [InlineData("/\u0085/x")]
     [InlineData("file:///etc/passwd")]
     public void A_link_that_could_run_script_or_leave_for_another_host_is_never_printed(string url) =>
         Assert.Null(AgentSupport.Web.Html.SafeHref(url));

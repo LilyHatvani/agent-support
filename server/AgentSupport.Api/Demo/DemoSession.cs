@@ -127,8 +127,9 @@ public static class DemoSession
             var isRead = HttpMethods.IsGet(method) || HttpMethods.IsHead(method);
             var isLeave = HttpMethods.IsPost(method) && path.Equals(LeavePath, StringComparison.OrdinalIgnoreCase);
             // Opening the demo replaces whatever demo cookie the browser holds, dead or alive.
-            var isOpen = isRead && (path.Equals("/demo", StringComparison.OrdinalIgnoreCase)
-                || path.Equals("/demo/member", StringComparison.OrdinalIgnoreCase));
+            var bare = (path.Value ?? "").TrimEnd('/');
+            var isOpen = isRead && (bare.Equals("/demo", StringComparison.OrdinalIgnoreCase)
+                || bare.Equals("/demo/member", StringComparison.OrdinalIgnoreCase));
 
             if (isDemoPath) NoIndex(ctx.Response);
             if (ctx.Request.Cookies.ContainsKey(CookieName))
@@ -139,11 +140,12 @@ public static class DemoSession
                 else
                 {
                     // A demo cookie that no longer opens a session: the demo was turned off, the sample changed, it
-                    // expired, or a deploy replaced the keys that sealed it. The demo's own pages and any write say why
-                    // and clear it; anywhere else (the about page) it's left alone, so the next demo page still can.
+                    // expired, or a deploy replaced the keys that sealed it. The demo's own pages say why and clear it;
+                    // anywhere else it's ignored and left alone, so the about page sets no cookie, a request outside the
+                    // demo is never refused for a demo reason, and the next demo page can still say why.
                     var on = DemoSettings.Enabled(ctx.RequestServices.GetRequiredService<IConfiguration>());
                     var ended = ctx.Items[EndedItem] as string ?? (on ? Ended : Over);
-                    if ((isDemoPath || !isRead) && !isLeave && !(isOpen && on))
+                    if (isDemoPath && !isLeave && !(isOpen && on))
                     {
                         ctx.Response.Cookies.Delete(CookieName, new CookieOptions { Secure = true, Path = "/", HttpOnly = true, SameSite = SameSiteMode.Lax });
                         NoIndex(ctx.Response);
@@ -192,8 +194,11 @@ public static class DemoSession
         var header = ctx.RequestServices.GetRequiredService<IConfiguration>()["Support:Proxy:ClientIpHeader"];
         IPAddress? ip = null;
         // The last value: the one the nearest proxy wrote. Earlier ones (repeated lines, or a list) can come from the client.
-        if (!string.IsNullOrWhiteSpace(header) && ctx.Request.Headers[header].ToString() is { Length: > 0 } value)
-            IPAddress.TryParse(value.Split(',')[^1].Trim(), out ip);
+        // A port after the address ("198.51.100.1:443", "[2001:db8::1]:443") is dropped; an empty value counts as none.
+        if (!string.IsNullOrWhiteSpace(header) && ctx.Request.Headers[header].ToString() is { Length: > 0 } value
+            && value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } values
+            && IPEndPoint.TryParse(values[^1], out var endpoint))
+            ip = endpoint.Address;
         ip ??= ctx.Connection.RemoteIpAddress;
         if (ip is null) return "unknown";
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
