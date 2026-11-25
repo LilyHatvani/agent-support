@@ -5,6 +5,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The demo's sample files, served from the image so the demo needs no bucket. -->
+    <EmbeddedResource Include="Demo/Files/*" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="AgentSupport.Api.Tests" />
   </ItemGroup>
 

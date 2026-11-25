@@ -1,0 +1,6 @@
+sample log from the demo community, not a real system
+
+12:04:11 upload start   file=workbench-full.jpg size=11.4MB
+12:04:41 upload chunk   received=10.3MB (90%)
+12:05:11 proxy timeout  after=30s limit=8MB
+12:05:11 upload failed  reason=proxy_timeout
