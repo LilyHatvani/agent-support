@@ -1,4 +1,4 @@
-// The CLA check's rules (check.cjs), against a stand-in for GitHub's API. Run: node --test .github/cla
+// The CLA check's rules (check.cjs), against a stand-in for GitHub's API. Run: node --test .github/cla/check.test.cjs
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { run, decide, signs, PHRASE } = require('./check.cjs');

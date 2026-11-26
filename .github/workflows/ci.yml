@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # .github/cla/check.cjs is what cla.yml runs on every pull request; its tests need only Node, which the runner has.
-      - run: node --test .github/cla
+      - run: node --test .github/cla/check.test.cjs
 
   names:
     name: no host product's name in the code
