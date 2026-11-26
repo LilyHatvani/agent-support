@@ -9,11 +9,13 @@
 const PHRASE = 'I have read the CLA Document and I hereby sign the CLA';
 const EXEMPT = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
-/** Whether a comment is the signature: the phrase on a line of its own, as a quote (> …) or plain, nothing else on it. */
+/**
+ * Whether a comment is the signature: the whole comment is the phrase, plain or as one quote (> …, as CONTRIBUTING.md
+ * shows it). A quote reply of someone else's signature with words of its own, or the phrase inside other text, is not.
+ */
 function signs(body) {
-  return String(body ?? '')
-    .split(/\r?\n/)
-    .some((line) => line.replace(/^\s*>\s?/, '').trim() === PHRASE);
+  const text = String(body ?? '').trim();
+  return text === PHRASE || text.replace(/^>\s?/, '').trim() === PHRASE;
 }
 
 /** The status for one pull request: { state, description }. */

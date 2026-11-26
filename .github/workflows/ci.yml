@@ -27,6 +27,15 @@ jobs:
           global-json-file: global.json
       - run: dotnet test --solution server/AgentSupport.slnx
 
+  cla-check:
+    name: the CLA check's own rules hold
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # .github/cla/check.cjs is what cla.yml runs on every pull request; its tests need only Node, which the runner has.
+      - run: node --test .github/cla
+
   names:
     name: no host product's name in the code
     runs-on: ubuntu-latest

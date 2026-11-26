@@ -2,8 +2,10 @@ name: cla
 
 # No outside pull request is merged before its author has signed the CLA (decision 0004, CONTRIBUTING.md). This sets a
 # commit status named "cla" on each pull request's head commit: success once the author has posted the sign phrase on
-# this or an earlier pull request (or is the owner, a member or a collaborator), failure until then. Branch protection
-# on develop requires it.
+# this or an earlier pull request (or is the owner, a member or a collaborator), failure until then. Two settings make
+# it a gate, both the owner's: an Actions event policy that allows pull_request_target for this workflow (GitHub blocks
+# it in public repositories from 2026-12-02 unless allowed), and branch protection on develop requiring "cla" from the
+# GitHub Actions app.
 #
 # pull_request_target and issue_comment run with this repository's token, so the job never checks out or runs the pull
 # request's code: it checks out the base branch for .github/cla/check.cjs, and reads comments through the API. Its
@@ -13,7 +15,8 @@ on:
   pull_request_target:
     types: [opened, reopened, synchronize]
   issue_comment:
-    types: [created, edited]
+    # deleted too: a signature taken back turns the status red again.
+    types: [created, edited, deleted]
 
 permissions: {}
 
