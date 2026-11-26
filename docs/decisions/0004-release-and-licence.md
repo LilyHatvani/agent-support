@@ -36,8 +36,8 @@ wrote keeps its own licence notice.
 - **History is public**, so commit addresses are public. Commits use a GitHub `noreply` address, never a personal one.
 - **Releases:** a container image on GHCR, `ghcr.io/lilyhatvani/agent-support`, with semver tags, built by a release
   workflow on a tag. **The version comes from the git tag** (`vX.Y.Z` builds `X.Y.Z`); `/version` names the version
-  and the commit. The release workflow is still to come ([ROADMAP](../ROADMAP.md) AS1); until it lands,
-  `server/Directory.Build.props` still carries the earlier build-number counter, which the workflow replaces. The
+  and the commit. The release workflow (`.github/workflows/release.yml`) passes the tag's version to the build; any
+  other build is `0.1.0-dev`, and the earlier build-number counter is gone. Its first tagged run is ROADMAP AS1's box. The
   Railway template pins an exact tag, so a stranger never deploys an unreleased commit.
 - **Auto Updates track patch-only until 1.0.** Before 1.0 a minor version may break, so a self-hosted instance takes
   patches on its own, and moving to a new minor version is its owner's step.

@@ -23,7 +23,7 @@ internal sealed record VersionResponse(string Version, string? Commit);
 
 internal static class BuildInfo
 {
-    /// <summary>The informational version Directory.Build.props stamps: 0.1.N (0.1.0-dev locally), plus +commit.</summary>
+    /// <summary>The informational version Directory.Build.props stamps: a release's tag version (0.1.0-dev otherwise), plus +commit.</summary>
     public static string Version { get; } =
         typeof(BuildInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? "unknown";

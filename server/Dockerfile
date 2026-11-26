@@ -1,22 +1,29 @@
 # Agent Support image. Build from the repo root:
 #   docker build -f server/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) -t agent-support .
+# A release adds --build-arg BUILD_VERSION=1.2.3 (.github/workflows/release.yml); without it the build is 0.1.0-dev.
 # One process: in AS0 a hello-world service answering /healthz and /version. Shape from agent-blog's server/Dockerfile.
 
 # ===== Build =====
 # global.json pins 10.0.100 with rollForward latestFeature, so any .NET 10 SDK image builds it.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# The SDK runs on the builder's platform and compiles for the target one (linux/amd64 or linux/arm64), so a
+# multi-platform release needs no emulated compile. A plain `docker build` targets the machine it runs on.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG TARGETARCH
 WORKDIR /src
 
 COPY global.json ./
 COPY server/Directory.Build.props server/
 COPY server/AgentSupport.Api/AgentSupport.Api.csproj server/AgentSupport.Api/
-RUN dotnet restore server/AgentSupport.Api/AgentSupport.Api.csproj
+RUN dotnet restore server/AgentSupport.Api/AgentSupport.Api.csproj -a ${TARGETARCH:-amd64}
 
 COPY server/AgentSupport.Api/ server/AgentSupport.Api/
-# The commit the image is built from; /version names it. CI and the release workflow pass it.
+# The commit the image is built from, and a release's version (from its tag); /version names both. CI passes the
+# commit, the release workflow both.
 ARG BUILD_SHA=
+ARG BUILD_VERSION=
 RUN dotnet publish server/AgentSupport.Api/AgentSupport.Api.csproj -c Release -o /app/publish --no-restore \
-    -p:UseAppHost=false -p:SUPPORT_BUILD_SHA=${BUILD_SHA}
+    -a ${TARGETARCH:-amd64} --self-contained false -p:UseAppHost=false -p:SUPPORT_BUILD_SHA=${BUILD_SHA} \
+    -p:SUPPORT_VERSION=${BUILD_VERSION}
 
 # ===== Runtime =====
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
