@@ -16,6 +16,8 @@ relicense it. Sign it once, with a comment on your first pull request:
 
 > I have read the CLA Document and I hereby sign the CLA
 
+A check named **cla** on the pull request turns green once you have (a signature on an earlier pull request here counts too).
+
 This differs on purpose from the sibling projects (Agent Blog, Agent Ready), which take a Developer Certificate of
 Origin and no CLA: they are MIT or GPL, and a DCO is enough there ([decision 0004](docs/decisions/0004-release-and-licence.md)).
 A `Signed-off-by:` line is welcome but doesn't replace the agreement.

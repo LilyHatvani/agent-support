@@ -1,0 +1,46 @@
+name: cla
+
+# No outside pull request is merged before its author has signed the CLA (decision 0004, CONTRIBUTING.md). This sets a
+# commit status named "cla" on each pull request's head commit: success once the author has posted the sign phrase on
+# this or an earlier pull request (or is the owner, a member or a collaborator), failure until then. Branch protection
+# on develop requires it.
+#
+# pull_request_target and issue_comment run with this repository's token, so the job never checks out or runs the pull
+# request's code: it checks out the base branch for .github/cla/check.cjs, and reads comments through the API. Its
+# token may only read pull requests and comments and write commit statuses.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  cla:
+    # A comment matters only on a pull request (an issue's comment is skipped before anything runs).
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    steps:
+      # The base branch, never the pull request's head: the check's code is this repository's own.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/cla
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { run } = require(`${process.env.GITHUB_WORKSPACE}/.github/cla/check.cjs`);
+            await run({ github, context, core });
