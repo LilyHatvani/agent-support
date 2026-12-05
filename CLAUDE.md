@@ -39,7 +39,9 @@ Read it before designing anything.
 
 ## Status
 
-Pre-release, **AS0**: charter, decisions, roadmap and a hello-world service with its image and CI. The ticket engine
+Pre-release, **AS0**: charter, decisions, roadmap and a service with its image and CI that answers health and version,
+serves the about page ([specs/about.md](docs/specs/about.md)) and, when turned on, the demo's preview pages
+([specs/demo.md](docs/specs/demo.md)). The ticket engine
 moves here from Echo of Dreams after Echo of Dreams' own support moves onto it (its support cutover)
 ([0003](docs/decisions/0003-home-and-engine-import.md)). Milestones and their acceptance criteria:
 [docs/ROADMAP.md](docs/ROADMAP.md). Every record in [docs/decisions/](docs/decisions/README.md) says whether it is

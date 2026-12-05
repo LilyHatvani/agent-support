@@ -1,0 +1,6 @@
+sample log from the demo community, not a real system
+
+09:00:02 event-bot  started   instance=a
+09:00:05 event-bot  started   instance=b
+09:14:30 event-bot  posted    channel=#showcase instance=a
+09:14:30 event-bot  posted    channel=#showcase instance=b

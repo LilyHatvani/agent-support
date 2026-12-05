@@ -52,6 +52,16 @@ curl localhost:8080/version
 
 Or without Docker: `dotnet run --project server/AgentSupport.Api` (.NET 10 SDK).
 
+Then open `http://localhost:8080/about`: the product's own page, served by every instance (`Support__About__Enabled=false`
+turns it off).
+
+## Try the demo
+
+Any instance can show a sample community's desk from both sides: set `Support__Demo__Enabled=true` and open `/demo`
+(as staff) or `/demo/member` (as a member). Everything shows and nothing can be sent or changed; it's off by default
+and never indexed. Until the console arrives (AS3), the demo shows preview pages over a sample held in code
+([docs/specs/demo.md](docs/specs/demo.md)). There is no public demo yet; this section will link it when there is.
+
 ## Licence
 
 **Source-available, free for noncommercial use**, under the [PolyForm Noncommercial License 1.0.0](LICENSE). In plain

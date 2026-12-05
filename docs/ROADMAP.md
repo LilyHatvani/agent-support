@@ -91,6 +91,58 @@ Sign-in, setup, community tenants, the console, attachments.
 - [ ] A lost setup token: a new `Support__SetupToken` value reopens setup for the same instance, with no data lost.
 - [ ] No bucket configured: uploads show as off where people would attach, with the reason; tickets work.
 
+## AS3b — the demo
+
+A visitor sees the desk from both sides before deploying ([specs/demo.md](specs/demo.md)). Off unless
+`Support__Demo__Enabled=true`. **Built ahead at AS0:** the guests, the guard, "off ends it", noindex and the rate limit,
+with preview pages over a sample in code; that part's boxes are in the spec's Acceptance Criteria.
+
+**User use cases:**
+- [ ] As a visitor, I open `/demo` from **Try the demo** on the sign-in page, the about page or the README and land in
+      the staff inbox of a sample community, tickets in every status (1 / 1).
+- [ ] As that visitor, I open a ticket, read its thread, internal note and attachments, and see the requester's other
+      tickets (1 / 1).
+- [ ] As that visitor, I write a reply and press Send; the refusal shows beside Send with the reason and a link to
+      deploy my own, and my text is still there (2 / 2).
+- [ ] As that visitor, I switch to the member's side from the banner (1 / 1), see my tickets and read a thread with
+      staff and "Support Team" replies.
+- [ ] As that visitor on the member's side, I open New ticket, pick a category, write, press Submit, and the refusal
+      shows with my subject, category and text kept (4 / 4).
+
+**Behaviour:**
+- [ ] Every request of a demo session that isn't `GET` or `HEAD` answers 403 `demo` with the reason, except signing out.
+      A test enumerates every mapped endpoint and calls each write with a staff-guest and a member-guest session; a new
+      write route fails it until it's covered.
+- [ ] A crawl of every console read as each guest leaves every row of the demo tenant unchanged (a fingerprint of its
+      rows before and after).
+- [ ] The sample is made on first open and again only when its seed version changes, in one transaction; two opens at
+      once yield one sample; the previous sample is retired (no longer served) and no row or event is deleted.
+- [ ] With the setting off, `/demo` and `/demo/member` are not found, no page links them, and a demo session's next
+      request answers 401 "The demo is over".
+
+**Invariants:**
+- [ ] A demo session gets "not found" for every other tenant's key and every other tenant's ticket number.
+- [ ] Every caller that isn't a demo session (a real person, a bot, an import, a service caller) gets "not found" for
+      the demo tenant.
+- [ ] Opened before setup, the instance still has no owner; setup's claim, discovery, install counts, service
+      administration and export never list or count the demo tenant.
+- [ ] Nothing leaves the instance on the demo's behalf: after a scripted visit that presses every control, the outbox
+      holds no row for the demo tenant and an egress capture shows no request to Discord, a mail service or a webhook.
+- [ ] `/demo`, `/demo/member` and every demo-session response carry `X-Robots-Tag: noindex, nofollow`; `robots.txt`
+      disallows `/demo`.
+- [ ] The demo tenant holds only the fixed sample; repeated visits add only session rows, which expire.
+
+**Edges:**
+- [ ] A 5xx or a timeout during a visit shows the ordinary retry notice, never the demo refusal.
+- [ ] The demo works on an instance with no bucket and no Discord application configured.
+
+**Added by later milestones** (each one's own boxes):
+- AS4: the Discord settings page and `/setup`'s web half refuse in the demo; no bot command or capture reaches the
+  demo tenant.
+- AS5: the sample gains its agent connections, a draft, an approval request and a retracted reply; Approve, Send,
+  Stop, Retract and every level change are refused; the MCP consent page refuses a demo session; no MCP tool reaches
+  the demo tenant.
+
 ## AS4 — the Discord bot
 
 **User use cases:**
@@ -192,6 +244,40 @@ The [template plan](self-host/railway-template.md), published.
 **Edges:**
 - [ ] Wrong or missing Discord values: the setup line names which value is wrong; nothing half-configures.
 - [ ] A failed boot migration: the previous image keeps serving, and the log names the step.
+
+## AS7b — the about page
+
+The product presents itself at `/about` ([specs/about.md](specs/about.md)). Same release as AS7. **Built at AS0** with
+pre-release text; that part's boxes are in the spec's Acceptance Criteria.
+
+**User use cases:**
+- [ ] As someone who has never heard of Agent Support, I open `/about` and find, without leaving the page: what it
+      is, the agent levels, Discord and web tickets, MCP, hosted and self-hosted, the licence, how to install it, how
+      to run it myself, the repository, and (where the demo is on) the staff and member demos. Each topic is a section
+      reachable from the side nav (desktop) and the section menu (phone).
+- [ ] As that person, I press Deploy on Railway and land on Railway's deploy screen for the published template
+      (2 / 2).
+- [ ] As that person, I press **See it as staff** and **See it as a member** and land in each demo (1 / 1).
+- [ ] As a member of a self-hosted community, I reach `/about` from the console's footer and read who runs this desk.
+
+**Behaviour:**
+- [ ] Every install step on the page is followed as written on a fresh Railway account (the template deploy, then the
+      five first-run steps) and in a compose run on a clean machine, and each ends where the page says it does.
+- [ ] Every link on the page answers 200 (a link check in CI on the released image).
+- [ ] The page is served with the database stopped.
+- [ ] `Support__About__Enabled=false` makes `/about` not found and the footer link points at the repository.
+
+**Invariants:**
+- [ ] The page sets no cookie, makes no request to any other host, and loads no third-party font or script (checked
+      with the browser's network log).
+- [ ] The licence section states noncommercial use only, that commercial use needs a licence, and that it is
+      source-available, not open source; the Required Notice is on the page.
+- [ ] The words follow the series' voice: no claim the product doesn't meet, and limits said plainly (reviewed against
+      the README and the decisions).
+
+**Edges:**
+- [ ] Demo off: the Try it section links the README instead of showing dead buttons.
+- [ ] At 390 px wide the page has no horizontal scroll and the section menu reaches every section.
 
 ## Later (not committed)
 
