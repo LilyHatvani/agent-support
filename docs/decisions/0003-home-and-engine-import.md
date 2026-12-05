@@ -51,7 +51,14 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
   at that shape, the migrator checks a fingerprint of the catalog and records `0001` as applied instead of running it.
   A mismatch stops the boot and names the difference; nothing is half-applied.
 - **The rename** of host-specific values to the generic ones is migration `0002`: accept both, update the rows, drop
-  the old values, in one transaction. It runs on live data at AS2, so it is rehearsed on a restored copy first.
+  the old values, in one transaction. It runs on live data at AS2, on Echo of Dreams' database, so it is rehearsed on
+  a restored copy first. The AS2 run is its only run on live data as long as no build carries `0001` without `0002`
+  (published or built from source): a fresh install from a build that carries `0002` runs it on an empty schema, and
+  an install from a build with `0001` alone would meet `0002` on its own live data.
+- **0002 is a one-way cutover; after it commits, rollback means restoring the rehearsed backup; the additive rule
+  starts at 1.0** ([0004](0004-release-and-licence.md#history-and-releases)). An engine that reads the old values
+  can't run on the schema 0002 leaves, so going back to Echo of Dreams' in-tree engine is a restore, never an image
+  swap. An aborted swap before 0002 commits changes no data ([ROADMAP](../ROADMAP.md) AS2).
 - **Roles:** a schema-owner login for migrations and a runtime login limited to the engine's functions. On the template
   both come from Railway's Postgres.
 

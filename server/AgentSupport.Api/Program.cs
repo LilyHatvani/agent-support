@@ -1,4 +1,6 @@
 using System.Reflection;
+using AgentSupport.About;
+using AgentSupport.Demo;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -8,11 +10,24 @@ if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 }
 
+builder.Services.AddDemo(builder.Configuration);
+
 var app = builder.Build();
 
-// AS0: the service answers health and version only. The ticket engine arrives in AS1 (docs/ROADMAP.md).
+// The demo's guard comes first, so it covers every route, mapped or not (docs/specs/demo.md).
+app.UseDemoGuard();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.XContentTypeOptions = "nosniff",
+});
+
+// AS0: health and version, the about page and the demo. The ticket engine arrives in AS1 (docs/ROADMAP.md).
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
 app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));
+app.MapGet("/robots.txt", () => Results.Text("User-agent: *\nDisallow: /demo\n", "text/plain"));
+AboutPage.Map(app);
+app.MapDemoSessions();
+app.MapDemoPages();
 
 app.Run();
 
@@ -23,7 +38,7 @@ internal sealed record VersionResponse(string Version, string? Commit);
 
 internal static class BuildInfo
 {
-    /// <summary>The informational version Directory.Build.props stamps: 0.1.N (0.1.0-dev locally), plus +commit.</summary>
+    /// <summary>The informational version Directory.Build.props stamps: a release's tag version (0.1.0-dev otherwise), plus +commit.</summary>
     public static string Version { get; } =
         typeof(BuildInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? "unknown";

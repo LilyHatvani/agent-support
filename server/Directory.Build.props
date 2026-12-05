@@ -1,11 +1,11 @@
 <Project>
 
-  <!-- Build version: nobody bumps versions by hand, CI counts (agent-blog's pattern). The release workflow sets
-       SUPPORT_BUILD_NUMBER and SUPPORT_BUILD_SHA; a local build is 0.1.0-dev. -->
+  <!-- Build version: the version comes from the git tag (decision 0004). The release workflow passes the tag's version
+       (v1.2.3 gives SUPPORT_VERSION=1.2.3) and the commit (SUPPORT_BUILD_SHA); any other build is 0.1.0-dev, so a
+       build nobody released never looks like a release. -->
   <PropertyGroup>
-    <SupportVersionPrefix>0.1</SupportVersionPrefix>
-    <Version Condition="'$(SUPPORT_BUILD_NUMBER)' != ''">$(SupportVersionPrefix).$(SUPPORT_BUILD_NUMBER)</Version>
-    <Version Condition="'$(SUPPORT_BUILD_NUMBER)' == ''">$(SupportVersionPrefix).0-dev</Version>
+    <Version Condition="'$(SUPPORT_VERSION)' != ''">$(SUPPORT_VERSION)</Version>
+    <Version Condition="'$(SUPPORT_VERSION)' == ''">0.1.0-dev</Version>
     <SourceRevisionId Condition="'$(SUPPORT_BUILD_SHA)' != ''">$(SUPPORT_BUILD_SHA)</SourceRevisionId>
   </PropertyGroup>
 

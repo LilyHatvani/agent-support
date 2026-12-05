@@ -13,7 +13,9 @@ Step counts are desktop / phone.
       and commit, with passing tests.
 - [x] Dockerfile, compose (Postgres + the service), `.env.example`, CI that tests, checks for host-product names in the
       code, builds the image, boots it, and checks `/healthz` and that `/version` names the pushed commit.
-- [ ] CI green on the first push, image included.
+- [x] CI green on the first push, image included
+      ([run 45018726844](https://github.com/LilyHatvani/agent-support/actions/runs/45018726844) at `e16526d`, all three
+      jobs).
 
 ## AS1 — the engine moves in
 
@@ -28,9 +30,17 @@ cutover ([0003](decisions/0003-home-and-engine-import.md)).
       `0001`; on a different shape it refuses to boot and names the difference.
 - [ ] Sign-in tokens from a configured trusted issuer (JWKS URL + issuer) are accepted; none is accepted from an issuer
       that isn't configured.
+- [ ] A release workflow publishes a tagged image: a `vX.Y.Z` tag builds and pushes
+      `ghcr.io/lilyhatvani/agent-support:X.Y.Z`, the version comes from the tag, and `/version` on that image names the
+      version and the tagged commit ([0004](decisions/0004-release-and-licence.md#history-and-releases)).
 
 **Invariants:**
 - [ ] No host product's name in a public type, route, column or tool; CI fails on one (provenance in REUSE.md excepted).
+- [ ] Beside CI's text check, a test walks the public surface (exported types, mapped route patterns, the column names
+      in the migration files, and MCP tool names once there are any) and fails on a host product's name. Its endpoint
+      enumerator is the one any later test that walks every route reuses.
+- [ ] Migrations `0001` and `0002` arrive in the same commit; no build of this repository, published or from source,
+      carries one without the other ([0003](decisions/0003-home-and-engine-import.md#the-schema-after-the-move)).
 - [ ] No credential, private URL or private database name in the repository.
 - [ ] The repository's history has no commit from Echo of Dreams' history; every imported file has a REUSE.md row
       with its source commit.
@@ -54,8 +64,11 @@ cutover ([0003](decisions/0003-home-and-engine-import.md)).
 - [ ] Echo of Dreams' support stays free of Discord, guild membership, any plan, subscription or currency.
 
 **Edges:**
-- [ ] An aborted swap leaves Echo of Dreams on its previous engine with no data changed (adoption reads only; `0002`
-      runs in one transaction).
+- [ ] A swap aborted before `0002` commits leaves Echo of Dreams on its previous engine with no data changed
+      (adoption reads only; `0002` runs in one transaction).
+- [ ] `0002` is a one-way cutover: after it commits, rollback means restoring the rehearsed backup, and the rehearsal
+      shows Echo of Dreams' previous engine running on that restore
+      ([0003](decisions/0003-home-and-engine-import.md#the-schema-after-the-move)).
 
 ## AS3 — standalone core
 
@@ -77,6 +90,58 @@ Sign-in, setup, community tenants, the console, attachments.
 **Edges:**
 - [ ] A lost setup token: a new `Support__SetupToken` value reopens setup for the same instance, with no data lost.
 - [ ] No bucket configured: uploads show as off where people would attach, with the reason; tickets work.
+
+## AS3b — the demo
+
+A visitor sees the desk from both sides before deploying ([specs/demo.md](specs/demo.md)). Off unless
+`Support__Demo__Enabled=true`. **Built ahead at AS0:** the guests, the guard, "off ends it", noindex and the rate limit,
+with preview pages over a sample in code; that part's boxes are in the spec's Acceptance Criteria.
+
+**User use cases:**
+- [ ] As a visitor, I open `/demo` from **Try the demo** on the sign-in page, the about page or the README and land in
+      the staff inbox of a sample community, tickets in every status (1 / 1).
+- [ ] As that visitor, I open a ticket, read its thread, internal note and attachments, and see the requester's other
+      tickets (1 / 1).
+- [ ] As that visitor, I write a reply and press Send; the refusal shows beside Send with the reason and a link to
+      deploy my own, and my text is still there (2 / 2).
+- [ ] As that visitor, I switch to the member's side from the banner (1 / 1), see my tickets and read a thread with
+      staff and "Support Team" replies.
+- [ ] As that visitor on the member's side, I open New ticket, pick a category, write, press Submit, and the refusal
+      shows with my subject, category and text kept (4 / 4).
+
+**Behaviour:**
+- [ ] Every request of a demo session that isn't `GET` or `HEAD` answers 403 `demo` with the reason, except signing out.
+      A test enumerates every mapped endpoint and calls each write with a staff-guest and a member-guest session; a new
+      write route fails it until it's covered.
+- [ ] A crawl of every console read as each guest leaves every row of the demo tenant unchanged (a fingerprint of its
+      rows before and after).
+- [ ] The sample is made on first open and again only when its seed version changes, in one transaction; two opens at
+      once yield one sample; the previous sample is retired (no longer served) and no row or event is deleted.
+- [ ] With the setting off, `/demo` and `/demo/member` are not found, no page links them, and a demo session's next
+      request answers 401 "The demo is over".
+
+**Invariants:**
+- [ ] A demo session gets "not found" for every other tenant's key and every other tenant's ticket number.
+- [ ] Every caller that isn't a demo session (a real person, a bot, an import, a service caller) gets "not found" for
+      the demo tenant.
+- [ ] Opened before setup, the instance still has no owner; setup's claim, discovery, install counts, service
+      administration and export never list or count the demo tenant.
+- [ ] Nothing leaves the instance on the demo's behalf: after a scripted visit that presses every control, the outbox
+      holds no row for the demo tenant and an egress capture shows no request to Discord, a mail service or a webhook.
+- [ ] `/demo`, `/demo/member` and every demo-session response carry `X-Robots-Tag: noindex, nofollow`; `robots.txt`
+      disallows `/demo`.
+- [ ] The demo tenant holds only the fixed sample; repeated visits add only session rows, which expire.
+
+**Edges:**
+- [ ] A 5xx or a timeout during a visit shows the ordinary retry notice, never the demo refusal.
+- [ ] The demo works on an instance with no bucket and no Discord application configured.
+
+**Added by later milestones** (each one's own boxes):
+- AS4: the Discord settings page and `/setup`'s web half refuse in the demo; no bot command or capture reaches the
+  demo tenant.
+- AS5: the sample gains its agent connections, a draft, an approval request and a retracted reply; Approve, Send,
+  Stop, Retract and every level change are refused; the MCP consent page refuses a demo session; no MCP tool reaches
+  the demo tenant.
 
 ## AS4 — the Discord bot
 
@@ -159,16 +224,17 @@ The [template plan](self-host/railway-template.md), published.
       nothing in, and the deploy goes green and opens the setup page (3 / 3).
 - [ ] As that owner, the setup page walks me through creating the Discord application with a copy button and a live
       check per value, the Message Content intent included.
-- [ ] As a self-hoster, the template overview and the setup page tell me how to turn on Auto Updates; after a release
-      my instance updates inside my window and keeps every ticket.
+- [ ] As a self-hoster, the template overview and the setup page tell me how to turn on Auto Updates; after a patch
+      release (until 1.0; a minor release too from 1.0) my instance updates inside my window and keeps every ticket.
 
 **Behaviour:**
 - [ ] The template deploys `support` and `bot` from one GHCR image at a pinned tag, with Postgres and a bucket, every
       secret generated by `secret()`.
 - [ ] `support` answers `/healthz` and serves setup with no Discord variables set; `bot` stays healthy and says it has
       no token.
-- [ ] With Auto Updates on, an instance moves to a new patch or minor release inside its window and boots on the
-      migrated schema; the previous minor version still runs against it.
+- [ ] With Auto Updates on ("patches only" until 1.0), an instance moves to a new patch release inside its window and
+      boots on the migrated schema. From 1.0 ("minor updates and patches"), it also takes minor releases, and the
+      previous minor version still runs against the migrated schema.
 
 **Invariants:**
 - [ ] Hosted and self-hosted run the same image digest for the same version.
@@ -178,6 +244,40 @@ The [template plan](self-host/railway-template.md), published.
 **Edges:**
 - [ ] Wrong or missing Discord values: the setup line names which value is wrong; nothing half-configures.
 - [ ] A failed boot migration: the previous image keeps serving, and the log names the step.
+
+## AS7b — the about page
+
+The product presents itself at `/about` ([specs/about.md](specs/about.md)). Same release as AS7. **Built at AS0** with
+pre-release text; that part's boxes are in the spec's Acceptance Criteria.
+
+**User use cases:**
+- [ ] As someone who has never heard of Agent Support, I open `/about` and find, without leaving the page: what it
+      is, the agent levels, Discord and web tickets, MCP, hosted and self-hosted, the licence, how to install it, how
+      to run it myself, the repository, and (where the demo is on) the staff and member demos. Each topic is a section
+      reachable from the side nav (desktop) and the section menu (phone).
+- [ ] As that person, I press Deploy on Railway and land on Railway's deploy screen for the published template
+      (2 / 2).
+- [ ] As that person, I press **See it as staff** and **See it as a member** and land in each demo (1 / 1).
+- [ ] As a member of a self-hosted community, I reach `/about` from the console's footer and read who runs this desk.
+
+**Behaviour:**
+- [ ] Every install step on the page is followed as written on a fresh Railway account (the template deploy, then the
+      five first-run steps) and in a compose run on a clean machine, and each ends where the page says it does.
+- [ ] Every link on the page answers 200 (a link check in CI on the released image).
+- [ ] The page is served with the database stopped.
+- [ ] `Support__About__Enabled=false` makes `/about` not found and the footer link points at the repository.
+
+**Invariants:**
+- [ ] The page sets no cookie, makes no request to any other host, and loads no third-party font or script (checked
+      with the browser's network log).
+- [ ] The licence section states noncommercial use only, that commercial use needs a licence, and that it is
+      source-available, not open source; the Required Notice is on the page.
+- [ ] The words follow the series' voice: no claim the product doesn't meet, and limits said plainly (reviewed against
+      the README and the decisions).
+
+**Edges:**
+- [ ] Demo off: the Try it section links the README instead of showing dead buttons.
+- [ ] At 390 px wide the page has no horizontal scroll and the section menu reaches every section.
 
 ## Later (not committed)
 

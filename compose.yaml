@@ -11,7 +11,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U support"]
+      # Over TCP: the image's first-run init server listens on the socket only, so a socket check passes too early.
+      test: ["CMD-SHELL", "pg_isready -U support -d support -h 127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 20
