@@ -38,6 +38,17 @@ public enum ServiceRoute
     DiscordAttachmentCapture,
     DiscordChannelDestroyed,
 
+    // bot: the standalone Ticket Bot (community tenants)
+    DiscordCatchup,
+    DiscordMemberFacts,
+    DiscordFactHolders,
+    DiscordStatus,
+    DiscordTranscript,
+
+    // bot: server-level, no tenant in the path (ServiceRouteTenancy.None)
+    DiscordGuildResolve,
+    DiscordGuildCommunity,
+
     // importer
     IngestBatch,
     IngestAttachment,
@@ -85,6 +96,8 @@ public static class ServiceCallers
                 ServiceRoute.DiscordTicketAction, ServiceRoute.DiscordCategoryList, ServiceRoute.DiscordCategoryCreate,
                 ServiceRoute.DiscordCategoryDeactivate, ServiceRoute.DiscordSettingsGet, ServiceRoute.DiscordSettingsPut,
                 ServiceRoute.DiscordMessageCapture, ServiceRoute.DiscordAttachmentCapture, ServiceRoute.DiscordChannelDestroyed,
+                ServiceRoute.DiscordCatchup, ServiceRoute.DiscordMemberFacts, ServiceRoute.DiscordFactHolders, ServiceRoute.DiscordStatus,
+                ServiceRoute.DiscordTranscript, ServiceRoute.DiscordGuildResolve, ServiceRoute.DiscordGuildCommunity,
             },
             [Importer] = new HashSet<ServiceRoute>
             {
@@ -102,7 +115,24 @@ public static class ServiceCallers
         ServiceRoute.DiscordTicketAction, ServiceRoute.DiscordCategoryList, ServiceRoute.DiscordCategoryCreate,
         ServiceRoute.DiscordCategoryDeactivate, ServiceRoute.DiscordSettingsGet, ServiceRoute.DiscordSettingsPut,
         ServiceRoute.DiscordMessageCapture, ServiceRoute.DiscordAttachmentCapture, ServiceRoute.DiscordChannelDestroyed,
+        ServiceRoute.DiscordGuildCommunity,
     };
+
+    /// <summary>
+    /// The routes with no tenant in their path: a server-level question only the bot asks (which community is this server,
+    /// make it one). The gate checks the caller and its route set and resolves no tenant; each handler resolves its own,
+    /// by the server id, never by a key the caller names.
+    /// </summary>
+    public static IReadOnlySet<ServiceRoute> TenantLessRoutes { get; } = new HashSet<ServiceRoute>
+    {
+        ServiceRoute.DiscordGuildResolve, ServiceRoute.DiscordGuildCommunity,
+    };
+
+    /// <summary>
+    /// Whether <paramref name="callerId"/> may act in a community tenant. Only the bot: the platform's and the importer's
+    /// routes serve the integrated tenant alone, and a community's key answers them "not found".
+    /// </summary>
+    public static bool ReachesCommunities(string callerId) => callerId == Bot;
 
     public static IReadOnlyCollection<string> All => [.. Routes.Keys];
 
@@ -117,7 +147,11 @@ public static class ServiceCallers
         ServiceRoute.PersonUnread or ServiceRoute.PersonTickets or ServiceRoute.Summary or ServiceRoute.TicketList
             or ServiceRoute.TicketsCreatedSince or ServiceRoute.PlatformTicketStatus or ServiceRoute.DeliveryFile or ServiceRoute.DiscordTicketList
             or ServiceRoute.DiscordChannelInfo or ServiceRoute.DiscordCategoryList or ServiceRoute.DiscordSettingsGet
+            or ServiceRoute.DiscordCatchup or ServiceRoute.DiscordFactHolders or ServiceRoute.DiscordTranscript or ServiceRoute.DiscordGuildResolve
             => ServiceRouteClass.Read,
+        // What the bot reports about a server is served in every state, as erasure is: a suspended community still learns
+        // that its bot lost a permission, and a member's facts still drop when they leave.
+        ServiceRoute.DiscordStatus or ServiceRoute.DiscordMemberFacts => ServiceRouteClass.Always,
         ServiceRoute.IngestBatch or ServiceRoute.IngestAttachment or ServiceRoute.Activate => ServiceRouteClass.Ingest,
         ServiceRoute.IngestCheckpoint or ServiceRoute.ErasureCreate or ServiceRoute.ErasureGet => ServiceRouteClass.Always,
         _ => ServiceRouteClass.Write,

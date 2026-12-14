@@ -1,8 +1,9 @@
 # Agent Support image. Build from the repo root:
 #   docker build -f server/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) -t agent-support .
 # A release adds --build-arg BUILD_VERSION=1.2.3 (.github/workflows/release.yml); without it the build is 0.1.0-dev.
-# One process: the service (health, version, the about page, the demo and the ticket engine, which migrates its schema at
-# boot when DATABASE_URL is set). Shape from agent-blog's server/Dockerfile.
+# One image, two services: the service (health, version, the about page, the demo and the ticket engine, which migrates its
+# schema at boot when DATABASE_URL is set), and with AGENT_SUPPORT_ROLE=bot the Ticket Bot (the Discord gateway and the
+# relay, talking to the service's bot routes). Shape from agent-blog's server/Dockerfile.
 
 # ===== Build =====
 # global.json pins 10.0.100 with rollForward latestFeature, so any .NET 10 SDK image builds it.
@@ -17,11 +18,13 @@ COPY server/Directory.Build.props server/
 COPY server/AgentSupport.Api/AgentSupport.Api.csproj server/AgentSupport.Api/
 COPY server/AgentSupport.Core/AgentSupport.Core.csproj server/AgentSupport.Core/
 COPY server/AgentSupport.Client/AgentSupport.Client.csproj server/AgentSupport.Client/
+COPY server/AgentSupport.Discord/AgentSupport.Discord.csproj server/AgentSupport.Discord/
 RUN dotnet restore server/AgentSupport.Api/AgentSupport.Api.csproj -a ${TARGETARCH:-amd64}
 
 COPY server/AgentSupport.Api/ server/AgentSupport.Api/
 COPY server/AgentSupport.Core/ server/AgentSupport.Core/
 COPY server/AgentSupport.Client/ server/AgentSupport.Client/
+COPY server/AgentSupport.Discord/ server/AgentSupport.Discord/
 # The commit the image is built from, and a release's version (from its tag); /version names both. CI passes the
 # commit, the release workflow both.
 ARG BUILD_SHA=

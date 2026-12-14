@@ -7,6 +7,15 @@ namespace AgentSupport.Api.Http;
 /// <summary>A body that isn't what the route takes: 400 <c>bad_request</c>, before anything is decided.</summary>
 public sealed class BadBodyException(string message) : Exception(message);
 
+/// <summary>A route's own refusal with its status and stable code (the refusal filter answers it), e.g. a uniform not-found.</summary>
+public sealed class ApiRefusalException(int status, string code, string? message = null) : Exception(message ?? code)
+{
+    public int Status { get; } = status;
+    public string Code { get; } = code;
+    public string? Detail { get; } = message;
+    public static ApiRefusalException NotFound() => new(404, "not_found");
+}
+
 /// <summary>
 /// A request body read strictly and by hand (no minimal-API binding, the community <c>StrictJsonBody</c> rule): JSON,
 /// one object, each member at most once and each one the route takes (names case-sensitive), every value its type. It

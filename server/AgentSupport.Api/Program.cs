@@ -24,6 +24,14 @@ using LogLevel = AgentSupport.Core.Logging.LogLevel;
 //   HELPDESK_BOT_APPLICATION_ID                   the bot's Discord application (the relay's only claimant).
 var builder = WebApplication.CreateBuilder(args);
 
+// The same image runs the Ticket Bot as its own service (AGENT_SUPPORT_ROLE=bot): the gateway session and the relay, talking
+// to the desk over its private bot routes, with health and version only on its port. No database, no web desk here.
+if (string.Equals(Environment.GetEnvironmentVariable("AGENT_SUPPORT_ROLE"), "bot", StringComparison.OrdinalIgnoreCase))
+{
+    BotRole.Run(builder);
+    return;
+}
+
 // A platform that sets PORT (Railway) decides the port; otherwise ASPNETCORE_HTTP_PORTS (8080 in the image) does.
 if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
 {
@@ -103,3 +111,37 @@ internal static class BuildInfo
 
 /// <summary>Visible to WebApplicationFactory in the tests.</summary>
 public partial class Program;
+
+/// <summary>The bot role's host: health, version, and the Ticket Bot as a hosted service, logging through the engine's logger.</summary>
+internal static class BotRole
+{
+    public static void Run(WebApplicationBuilder builder)
+    {
+        if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port) builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+        builder.Logging.ClearProviders();
+        var loggers = new ConsoleLoggerFactory(ConsoleLoggerFactory.LevelFrom(Environment.GetEnvironmentVariable, LogLevel.Info));
+        builder.Services.AddSingleton<ILoggerFactory>(loggers);
+        builder.Services.AddSingleton<AgentSupport.Discord.IBotLog>(new BotLog(loggers.Create("AgentSupport.Bot")));
+        builder.Services.AddSingleton(sp => new AgentSupport.Discord.TicketBotSettings(sp.GetRequiredService<IConfiguration>()));
+        builder.Services.AddHostedService<AgentSupport.Discord.TicketBotHost>();
+        var app = builder.Build();
+        app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
+        app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));
+        app.Run();
+    }
+
+    private sealed class BotLog(AgentSupport.Core.Logging.ILogger logger) : AgentSupport.Discord.IBotLog
+    {
+        public void Info(string message) => logger.Log(LogLevel.Info, message);
+        public void Warning(string message, Exception? exception = null)
+        {
+            if (exception is null) logger.Log(LogLevel.Warning, message);
+            else logger.Log(LogLevel.Warning, exception, message);
+        }
+        public void Error(string message, Exception? exception = null)
+        {
+            if (exception is null) logger.Log(LogLevel.Error, message);
+            else logger.Log(LogLevel.Error, exception, message);
+        }
+    }
+}

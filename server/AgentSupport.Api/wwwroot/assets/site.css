@@ -94,6 +94,7 @@ pre code { background: none; padding: 0; }
 .lead { font-size: 1.15rem; }
 .note { background: var(--accent-soft); border-radius: var(--radius); padding: 12px 14px; }
 .notice { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); }
+.notice.warn { color: var(--warn); }
 
 /* Buttons */
 .button, button {

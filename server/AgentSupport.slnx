@@ -5,4 +5,5 @@
   <Project Path="AgentSupport.Client/AgentSupport.Client.csproj" />
   <Project Path="AgentSupport.Core.Tests/AgentSupport.Core.Tests.csproj" />
   <Project Path="AgentSupport.Core/AgentSupport.Core.csproj" />
+  <Project Path="AgentSupport.Discord/AgentSupport.Discord.csproj" />
 </Solution>

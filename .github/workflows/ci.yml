@@ -175,11 +175,23 @@ jobs:
                 SUPPORT_ATTACHMENTS_BUCKET: drive
                 SUPPORT_ATTACHMENTS_ACCESS_KEY_ID: drive
                 SUPPORT_ATTACHMENTS_SECRET_ACCESS_KEY: drive
+                HELPDESK_BOT_SECRET: ci-drive-bot-secret-0123456789abcdef0123
+                HELPDESK_BOT_APPLICATION_ID: "990000000000000123"
           YAML
           docker compose -f compose.yaml -f compose.ci.yaml -f compose.drive.yaml up -d support
           for i in $(seq 1 60); do curl -fsS localhost:8080/healthz >/dev/null && break; sleep 1; done
           node scripts/drive-standalone.mjs --base http://localhost:8080 --token ci-drive-setup-token-0123456789abcdef --port 4599 \
+            --bot-secret ci-drive-bot-secret-0123456789abcdef0123 --bot-app 990000000000000123 \
             || { docker compose logs support; exit 1; }
+      - name: the same image runs the Ticket Bot (AGENT_SUPPORT_ROLE=bot), up without a token and saying what it's missing
+        run: |
+          docker compose up -d bot
+          for i in $(seq 1 60); do
+            if docker compose logs bot 2>&1 | grep -q "The ticket bot isn't connecting: set HELPDESK_BOT_SECRET"; then exit 0; fi
+            sleep 1
+          done
+          docker compose logs bot
+          exit 1
       - name: the image carries the LICENSE with its Required Notice, and the licence label
         run: |
           docker compose cp support:/app/LICENSE "$RUNNER_TEMP/image-LICENSE"

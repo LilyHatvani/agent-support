@@ -37,6 +37,7 @@ public static class RequesterRoutes
         me.MapPost("/tickets", Create);
         me.MapGet("/tickets/{number:long}", Get);
         me.MapGet("/tickets/{number:long}/messages", Messages);
+        me.MapGet("/tickets/{number:long}/transcript", Transcript);
         me.MapPost("/tickets/{number:long}/messages", Send);
         me.MapPost("/tickets/{number:long}/close", Close);
         me.MapPost("/tickets/{number:long}/reopen-request", RequestReopen);
@@ -62,6 +63,14 @@ public static class RequesterRoutes
 
     private static async Task<IResult> Get(HttpContext http, long number, TicketViews views) =>
         await views.RequesterTicketAsync(http.Person(), number, http.RequestAborted) is { } ticket ? ApiResults.Ok(ticket) : ApiResults.NotFound();
+
+    /// <summary>The requester's own ticket as a TXT transcript (D-28); another's number is the uniform not-found.</summary>
+    private static async Task<IResult> Transcript(HttpContext http, long number, TicketViews views, Transcripts transcripts)
+    {
+        var person = http.Person();
+        if (await views.RequesterTicketAsync(person, number, http.RequestAborted) is null) return ApiResults.NotFound();
+        return await transcripts.TextAsync(person.Tenant, number, http.RequestAborted) is { } text ? Transcripts.File(number, text) : ApiResults.NotFound();
+    }
 
     private static async Task<IResult> Messages(HttpContext http, long number, TicketViews views)
     {

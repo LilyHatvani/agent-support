@@ -125,29 +125,83 @@ public static class CommunityRoutes
 
     private static async Task<IResult> Discord(
         HttpContext http, string key, ISupportTenantStore tenants, SupportCommunityStore communities, TenantCapabilities capabilities,
-        ISupportTransportStore transport, BotApplicationSetting bot)
+        ISupportTransportStore transport, BotApplicationSetting bot, SupportDiscordBotStore botStore)
     {
         if (await ManagedAsync(http, key, tenants, communities, capabilities) is not { } c) return ApiResults.NotFound();
         if (bot.Id is not { } app) return ApiResults.Ok(new DiscordBody(false, null, null));
-        var settings = await transport.GetSettingsAsync(c.Tenant.Id, app, c.Summary.GuildId, http.RequestAborted);
-        return ApiResults.Ok(new DiscordBody(true, SnowflakeOrNull(settings?.SupportRoleId), SnowflakeOrNull(settings?.AdminRoleId)));
+        return ApiResults.Ok(await DiscordStateAsync(c.Tenant, c.Summary.GuildId, app, transport, botStore, http.RequestAborted));
     }
 
     /// <summary>
-    /// <c>{ "supportRoleId", "adminRoleId" }</c>: the server's staff roles, the same setting the bot's <c>/ticket-setup</c>
-    /// writes. Omitted keeps a role; <c>""</c> clears it.
+    /// The community's Discord settings and what its bot last reported: the console's settings page and its JSON read the
+    /// same thing. A problem the bot reported, a bot never seen, or deliveries owned by another application are said here.
+    /// </summary>
+    internal static async Task<DiscordBody> DiscordStateAsync(
+        SupportTenant tenant, ulong guildId, ulong app, ISupportTransportStore transport, SupportDiscordBotStore botStore, CancellationToken ct)
+    {
+        var settings = await transport.GetSettingsAsync(tenant.Id, app, guildId, ct);
+        var status = await botStore.StatusAsync(tenant.Id, app, guildId, ct);
+        var owner = await botStore.DeliveryOwnerAsync(tenant.Id, ct);
+        return new DiscordBody(true, SnowflakeOrNull(settings?.SupportRoleId), SnowflakeOrNull(settings?.AdminRoleId))
+        {
+            TicketChannelCategoryId = SnowflakeOrNull(settings?.TicketChannelCategoryId),
+            LogChannelId = SnowflakeOrNull(settings?.LogChannelId),
+            MaxOpenPerRequester = settings?.MaxOpenPerRequester ?? 3,
+            WelcomeMessage = settings?.WelcomeMessage,
+            TicketMode = settings?.TicketMode ?? DiscordTicketModes.Channel,
+            BotSeenAt = status?.SeenAt,
+            Problems = status?.Problems.Select(p => new DiscordProblemItem(p.Code, p.Detail)).ToArray() ?? [],
+            DeliveriesOwnedElsewhere = owner is { } o && o != app,
+        };
+    }
+
+    /// <summary>
+    /// The server's Discord settings, the same ones the bot's <c>/ticket-setup config</c> writes: <c>supportRoleId</c>,
+    /// <c>adminRoleId</c>, <c>ticketChannelCategoryId</c>, <c>logChannelId</c> (omitted keeps, <c>""</c> clears),
+    /// <c>maxOpenPerRequester</c> (0 is no cap), <c>welcomeMessage</c> (<c>""</c> clears), <c>ticketMode</c>
+    /// (<c>channel</c> or <c>thread</c>).
     /// </summary>
     private static async Task<IResult> SetDiscord(
         HttpContext http, string key, ISupportTenantStore tenants, SupportCommunityStore communities, TenantCapabilities capabilities,
-        ISupportTransportStore transport, BotApplicationSetting bot)
+        ISupportTransportStore transport, BotApplicationSetting bot, SupportDiscordBotStore botStore)
     {
         if (await ManagedAsync(http, key, tenants, communities, capabilities) is not { } c) return ApiResults.NotFound();
         if (bot.Id is not { } app)
             return ApiResults.Error(StatusCodes.Status409Conflict, StandaloneCodes.BotNotConfigured,
                 "Set up the community's bot first (HELPDESK_BOT_APPLICATION_ID): its roles are the bot's server settings.");
-        var body = await JsonBody.ReadAsync(http.Request, emptyAllowed: false, "supportRoleId", "adminRoleId");
-        await communities.SetStaffRolesAsync(c.Tenant.Id, StandaloneSignIn.Current(http).AccountId, app,
-            RoleChange(body, "supportRoleId"), RoleChange(body, "adminRoleId"), http.RequestAborted);
+        var body = await JsonBody.ReadAsync(http.Request, emptyAllowed: false,
+            "supportRoleId", "adminRoleId", "ticketChannelCategoryId", "logChannelId", "maxOpenPerRequester", "welcomeMessage", "ticketMode");
+        var ct = http.RequestAborted;
+        // Parsed in full before anything is written, so a bad value changes nothing.
+        var support = RoleChange(body, "supportRoleId");
+        var admin = RoleChange(body, "adminRoleId");
+        var category = RoleChange(body, "ticketChannelCategoryId");
+        var log = RoleChange(body, "logChannelId");
+        int? maxOpen = null;
+        if (body.Has("maxOpenPerRequester"))
+        {
+            var text = body.IsNull("maxOpenPerRequester") ? "" : body.String("maxOpenPerRequester", 4)?.Trim() ?? "";
+            maxOpen = int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 100
+                ? n
+                : throw new BadBodyException("'maxOpenPerRequester' is a number from 0 (no cap) to 100.");
+        }
+        var welcome = body.Has("welcomeMessage") ? (body.IsNull("welcomeMessage") ? "" : body.String("welcomeMessage", 2000) ?? "") : null;
+        var mode = body.Has("ticketMode") ? body.String("ticketMode", 16) : null;
+        if (support == c.Summary.GuildId || admin == c.Summary.GuildId) throw new BadBodyException("@everyone can't be a staff role.");
+        if (mode is not null && !DiscordTicketModes.IsMode(mode)) throw new BadBodyException("'ticketMode' is channel or thread.");
+
+        var actor = StandaloneSignIn.Current(http).AccountId;
+        if (support is not null || admin is not null)
+            await communities.SetStaffRolesAsync(c.Tenant.Id, actor, app, support, admin, ct);
+        if (category is not null || log is not null || maxOpen is not null || welcome is not null)
+            await transport.UpsertSettingsAsync(c.Tenant.Id, app, c.Summary.GuildId, new SupportDiscordSettingsChange
+            {
+                TicketChannelCategoryId = category,
+                LogChannelId = log,
+                MaxOpenPerRequester = maxOpen,
+                WelcomeMessage = welcome,
+            }, ct);
+        if (mode is not null) await botStore.SetTicketModeAsync(c.Tenant.Id, app, c.Summary.GuildId, mode, ct);
         return Results.NoContent();
     }
 
@@ -207,5 +261,22 @@ public static class CommunityRoutes
 
     public sealed record StaffItem(Guid AccountId, string? DisplayName, string Role, string? DiscordUserId);
 
-    public sealed record DiscordBody(bool BotConfigured, string? SupportRoleId, string? AdminRoleId);
+    public sealed record DiscordBody(bool BotConfigured, string? SupportRoleId, string? AdminRoleId)
+    {
+        public string? TicketChannelCategoryId { get; init; }
+        public string? LogChannelId { get; init; }
+        public int MaxOpenPerRequester { get; init; } = 3;
+        public string? WelcomeMessage { get; init; }
+        public string TicketMode { get; init; } = DiscordTicketModes.Channel;
+
+        /// <summary>When the bot last said it serves this server; null when it never has.</summary>
+        public DateTimeOffset? BotSeenAt { get; init; }
+
+        public IReadOnlyList<DiscordProblemItem> Problems { get; init; } = [];
+
+        /// <summary>The community's Discord deliveries belong to another application than the configured bot's.</summary>
+        public bool DeliveriesOwnedElsewhere { get; init; }
+    }
+
+    public sealed record DiscordProblemItem(string Code, string? Detail);
 }

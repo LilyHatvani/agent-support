@@ -19,8 +19,14 @@ namespace AgentSupport.Api.Auth;
 /// <summary>Endpoint metadata: a service route, behind <see cref="ServiceGate"/>, with its fixed route id.</summary>
 public sealed record ServiceRouteMetadata(ServiceRoute Route, long MaxBodyBytes = ServiceGate.DefaultMaxBodyBytes);
 
-/// <summary>What <see cref="ServiceGate"/> settled: the caller that proved its secret, the route, the integrated tenant.</summary>
+/// <summary>
+/// What <see cref="ServiceGate"/> settled: the caller that proved its secret, the route, and the route's tenant (the
+/// integrated tenant, or for the bot a community tenant too).
+/// </summary>
 public sealed record ServiceContext(string CallerId, ServiceRoute Route, SupportTenant Tenant);
+
+/// <summary>What <see cref="ServiceGate"/> settled on a route with no tenant in its path: only the caller and the route.</summary>
+public sealed record ServiceCallerContext(string CallerId, ServiceRoute Route);
 
 /// <summary>
 /// The three Support-issued caller secrets, read once at startup. A secret shorter than
@@ -111,8 +117,25 @@ public sealed class ServiceGate(
         if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
             bodySize.MaxRequestBodySize = metadata.MaxBodyBytes;
 
-        var tenantKey = http.GetRouteValue("tenantKey") as string ?? "";
-        var tenant = await TenantResolver.ForServiceCallerAsync(tenants, tenantKey, http.RequestAborted);
+        if (ServiceCallers.TenantLessRoutes.Contains(metadata.Route))
+        {
+            // No tenant to resolve: the handler finds the one the server is, by its id, and answers "not found" otherwise.
+            // A tenant-less route that somehow carries a tenant key is a wiring bug: refused, never half-resolved.
+            if (http.GetRouteValue("tenantKey") is not null)
+            {
+                await ApiResults.Error(StatusCodes.Status401Unauthorized, SupportErrorCodes.Unauthorized).ExecuteAsync(http);
+                return;
+            }
+            http.Items[ServiceContextExtensions.CallerItemKey] = new ServiceCallerContext(callerId, metadata.Route);
+            await next(http);
+            return;
+        }
+        if (http.GetRouteValue("tenantKey") is not string { Length: > 0 } tenantKey)
+        {
+            await ApiResults.Error(StatusCodes.Status401Unauthorized, SupportErrorCodes.Unauthorized).ExecuteAsync(http);
+            return;
+        }
+        var tenant = await TenantResolver.ForServiceCallerAsync(tenants, callerId, tenantKey, http.RequestAborted);
         // The claims a caller may assert (an actor, Discord facts) are read by each route from its own body; a route reads
         // only what its caller may assert (the bot's facts only on its Discord routes, no actor on the migrator's), so
         // the evaluator judges the route set, the tenant and the state here.
@@ -131,6 +154,7 @@ public sealed class ServiceGate(
 public static class ServiceContextExtensions
 {
     internal static readonly object ItemKey = new();
+    internal static readonly object CallerItemKey = new();
 
     public static RouteHandlerBuilder ForService(this RouteHandlerBuilder route, ServiceRoute id, long maxBodyBytes = ServiceGate.DefaultMaxBodyBytes) =>
         route.WithMetadata(new ServiceRouteMetadata(id, maxBodyBytes));
@@ -142,4 +166,10 @@ public static class ServiceContextExtensions
         context.Items.TryGetValue(ItemKey, out var value) && value is ServiceContext service
             ? service
             : throw new InvalidOperationException("This route reads the service caller but the service gate didn't run for it.");
+
+    /// <exception cref="InvalidOperationException">The route isn't a tenant-less route behind the gate: a wiring bug.</exception>
+    public static ServiceCallerContext ServiceCaller(this HttpContext context) =>
+        context.Items.TryGetValue(CallerItemKey, out var value) && value is ServiceCallerContext caller
+            ? caller
+            : throw new InvalidOperationException("This route reads the tenant-less service caller but the service gate didn't settle one.");
 }

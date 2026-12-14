@@ -35,6 +35,9 @@ public sealed class StandaloneHost(SupportDatabaseFixture database, bool withBuc
     public const string ProviderBase = "https://discord.test";
     public const string Csrf = StandaloneSettings.CsrfHeader;
     public const ulong BotApplication = 990_000_000_000_000_002;
+    public const string BotSecret = "bot-secret-0123456789abcdef0123456789abcdef";
+    public const string PlatformSecret = "platform-secret-0123456789abcdef0123456789";
+    public const string ImporterSecret = "importer-secret-0123456789abcdef0123456789";
 
     /// <summary>The configured setup token; a test changes it to reopen setup.</summary>
     public string SetupToken { get; set; } = "setup-token-0123456789abcdef0123456789abcdef";
@@ -56,6 +59,9 @@ public sealed class StandaloneHost(SupportDatabaseFixture database, bool withBuc
         builder.UseSetting(SupportIdentity.TenantKeyVariable, SupportDatabaseFixture.IntegratedTenantKey);
         builder.UseSetting(AgentSupport.Api.Auth.SupportTokenSettings.JwksUrlVariable, "https://account.test/jwks");
         builder.UseSetting(BotApplicationSetting.Variable, BotApplication.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        builder.UseSetting(SupportServiceCallers.BotSecretVariable, BotSecret);
+        builder.UseSetting(SupportServiceCallers.PlatformSecretVariable, PlatformSecret);
+        builder.UseSetting(SupportServiceCallers.ImporterSecretVariable, ImporterSecret);
         builder.UseSetting("Support:PublicUrl", PublicUrl);
         // The bucket's address (the in-memory bucket stands in for it): the console's pages let the browser post there.
         builder.UseSetting(S3SupportObjectStore.EndpointVariable, "https://bucket.test");

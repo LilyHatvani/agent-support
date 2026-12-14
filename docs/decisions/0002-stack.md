@@ -12,7 +12,7 @@ Status: **accepted** as the series default for the service (the stack the owner 
 | OAuth for MCP clients | NuGet `AgentKit.McpOAuth` | one issuer per deployment, `/mcp`; the consent page asks which community the connection is for |
 | Sign-in | NuGet `AgentKit.ProviderSignIn` (Discord, Google) | matched by provider account id, never email |
 | A trusted issuer | an operator may also accept sign-in tokens from an issuer it configures (JWKS URL + issuer) | how a hosting platform brings its own accounts; generic, no platform named in code |
-| Discord | Discord.Net, in one library (`AgentSupport.Discord`): the relay, the ticket commands, the panel, the staff rule | written once, used by every bot host |
+| Discord | Discord.Net, in one library (`AgentSupport.Discord`): the relay, the ticket commands, the panel, the staff rule | written once, used by every bot host. **Built at AS4 (2026-12-14):** the bot's logic runs against a narrow port (events in, REST out) with no Discord.Net type in it; Discord.Net 3.20.2 (`Discord.Net.WebSocket`) is only the gateway adapter, and everything the bot sends is raw REST against a configurable API base (a relayed message's nonce needs `enforce_nonce`, which Discord.Net doesn't expose; tests run the real REST client against a Discord double) |
 | Data | Npgsql + Dapper, hand-written SQL, numbered run-once migrations at boot, in a configurable schema (default `support`) | `AgentKit.Postgres` once it is published |
 | Database | Postgres 18 | |
 | Attachments | any S3-compatible bucket (Railway buckets, R2, MinIO), presigned uploads | `AgentKit.Storage` once it is published; without a bucket, uploads are off and say so |

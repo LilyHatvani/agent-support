@@ -9,6 +9,13 @@
 // instance's code paths are the ones it runs in production.
 //
 //   node scripts/drive-standalone.mjs --base http://localhost:8080 --token <Support__SetupToken> [--port 4599]
+//        [--bot-secret <HELPDESK_BOT_SECRET> --bot-app <HELPDESK_BOT_APPLICATION_ID>]
+//
+// With the bot's two values it also drives the Ticket Bot's half of the service (docs/ROADMAP.md AS4) over the bot routes,
+// exactly as the bot process calls them: which community a server is, its settings, a Discord member's ticket bound to a
+// channel, messages captured once, staff by Discord role on the web too, a web reply relayed, a web close's channel close,
+// the transcript (no internal note), and a request about another server refused. Discord itself isn't in this drive (no
+// gateway, no application): the bot's Discord half is TicketBotFlowTests' and TicketBotEdgeTests'.
 //
 // The instance must be started with (DOUBLE = an address the instance reaches this script on, e.g.
 // http://host.docker.internal:4599 from a container, http://127.0.0.1:4599 from a process on the same machine):
@@ -26,6 +33,8 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, a, i, all) 
 const BASE = (args.base ?? process.env.DRIVE_BASE ?? "http://localhost:8080").replace(/\/$/, "");
 const TOKEN = args.token ?? process.env.DRIVE_SETUP_TOKEN ?? ("serve" in args ? "-" : undefined);
 const PORT = Number(args.port ?? process.env.DRIVE_PORT ?? 4599);
+const BOT_SECRET = args["bot-secret"] ?? process.env.DRIVE_BOT_SECRET;
+const BOT_APP = args["bot-app"] ?? process.env.DRIVE_BOT_APP;
 if (!TOKEN) { console.error("Give the instance's setup token: --token <value>."); process.exit(2); }
 
 // ---------- the doubles ----------
@@ -205,7 +214,8 @@ async function drive() {
   check("setup is closed once claimed", r.body?.open === false);
 
   const key = `drive-${Date.now().toString(36)}`.slice(0, 32);
-  r = await owner.post("/api/instance/communities", { key, guildId: snowflake(), name: "Drive Community" });
+  const guildId = snowflake();
+  r = await owner.post("/api/instance/communities", { key, guildId, name: "Drive Community" });
   check("the owner makes a community", r.status === 201 && r.body?.key === key, r.body);
   r = await owner.post(`/api/helpdesk/tenants/${key}/staff/categories`, { name: "General help" });
   check("the owner makes a category", r.status === 201 && r.body?.id, r.body);
@@ -257,6 +267,97 @@ async function drive() {
   check("the member is told the inbox is the staff's side", r.status === 403);
   r = await member.post(`/api/instance/communities`, { key: "not-mine", guildId: snowflake(), name: "Not mine" });
   check("the member can't make a community", r.status === 403, r.body?.code);
+
+  if (BOT_SECRET && BOT_APP) await driveBot({ owner, ownerId, key, guildId });
+}
+
+// ---------- the Ticket Bot's half (the bot routes, as the bot process calls them) ----------
+
+async function bot(method, path, json) {
+  const init = { method, headers: { "X-Helpdesk-Caller": "bot", "X-Helpdesk-Secret": BOT_SECRET } };
+  if (json !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(json); }
+  const response = await fetch(`${BASE}/api/internal/helpdesk/${path}`, init);
+  const text = await response.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  return { status: response.status, body, text, type: response.headers.get("content-type") };
+}
+
+async function driveBot({ owner, ownerId, key, guildId }) {
+  const app = BOT_APP;
+  const supportRole = snowflake(), channel = snowflake(), memberId = snowflake(), staffId = snowflake();
+  const facts = (userId, name, administrator = false, roleIds = []) => ({ guildId, isAdministrator: administrator, roleIds, userId, displayName: name });
+
+  let r = await bot("POST", `discord/guilds/${guildId}/resolve`, { applicationId: app });
+  check("bot: the server resolves to its community, its deliveries this application's", r.status === 200 && r.body?.tenantKey === key && r.body.deliveriesOwned === true, r.body);
+  r = await bot("POST", `discord/guilds/${snowflake()}/resolve`, { applicationId: app });
+  check("bot: a server that isn't a community is not found", r.status === 404, r.status);
+  const t = `tenants/${key}/`;
+
+  r = await bot("PUT", t + "discord/settings", { actorSub: null, discord: facts(ownerId, "Owner", true),
+    settings: { guildId, ticketChannelCategoryId: null, logChannelId: null, adminRoleId: null, supportRoleId: supportRole, maxOpenPerRequester: 3,
+      welcomeMessage: "Welcome from the drive.", ticketMode: "thread" } });
+  check("bot: the owner (the server's Administrator) sets the server up from Discord", r.status === 200 && r.body?.ticketMode === "thread", r.body);
+  r = await bot("PUT", t + "discord/settings", { actorSub: null, discord: facts(memberId, "Member"), settings: { guildId, ticketChannelCategoryId: null, logChannelId: null, adminRoleId: null, supportRoleId: null,
+    maxOpenPerRequester: 9, welcomeMessage: null, ticketMode: "channel" } });
+  check("bot: a member without a staff role can't change the settings", r.status === 403, r.body?.code);
+
+  r = await bot("POST", t + "discord/tickets", { actorSub: null, subject: "From Discord", content: "Opened in Discord by the drive.", guildId, channelId: channel,
+    applicationId: app, discord: facts(memberId, "Discord Member") });
+  // Snowflakes are JSON numbers past 2^53: compared in the answer's text, never through a JS number.
+  check("bot: a Discord member opens a ticket bound to its channel", r.status === 200 && r.body?.number && r.text.includes(`"channelId":${channel}`), r.body);
+  const number = r.body.number;
+
+  const said = snowflake();
+  r = await bot("POST", t + `discord/channels/${channel}/messages`, { discordUserId: memberId, discordMessageId: said, content: "Said in Discord.", discord: facts(memberId, "Discord Member") });
+  const again = await bot("POST", t + `discord/channels/${channel}/messages`, { discordUserId: memberId, discordMessageId: said, content: "Said in Discord.", discord: facts(memberId, "Discord Member") });
+  check("bot: a channel message is recorded once", r.body?.recorded === true && again.body?.recorded === false, [r.body, again.body]);
+  r = await bot("POST", t + `discord/channels/${channel}/messages`, { discordUserId: staffId, discordMessageId: snowflake(), content: "Staff, from Discord.", discord: facts(staffId, "Role Staff", false, [supportRole]) });
+  check("bot: a message from the support role's holder is staff's", r.body?.authorRole === "staff", r.body);
+
+  const member = new Browser("discord-member");
+  r = await member.get(`/api/auth/discord/start?returnTo=${encodeURIComponent(`/c/${key}/tickets`)}`);
+  r = await member.callback(r.location, memberId, "Discord Member");
+  r = await member.get(`/api/helpdesk/tenants/${key}/me/tickets/${number}/messages`);
+  check("bot: the Discord member signs in on the web and follows the same ticket",
+    r.status === 200 && r.body.messages.map((m) => m.content).join("|") === "Opened in Discord by the drive.|Said in Discord.|Staff, from Discord.", r.body?.messages?.map((m) => m.content));
+  const staff = new Browser("role-staff");
+  r = await staff.get(`/api/auth/discord/start?returnTo=${encodeURIComponent("/console")}`);
+  r = await staff.callback(r.location, staffId, "Role Staff");
+  r = await staff.get(`/api/communities/${key}`);
+  check("bot: the support role's holder is staff on the web desk too", r.body?.me?.canAct === true, r.body?.me);
+
+  r = await owner.post(`/api/helpdesk/tenants/${key}/staff/tickets/${number}/messages`, { content: "A web reply for Discord.", visibility: "public", clientMessageId: randomUUID() });
+  await owner.post(`/api/helpdesk/tenants/${key}/staff/tickets/${number}/messages`, { content: "Internal: not for the transcript.", visibility: "internal", clientMessageId: randomUUID() });
+  r = await bot("POST", t + "deliveries/claim", { applicationId: app, limit: 10 });
+  const relay = r.body?.deliveries?.find((d) => d.kind === "channel_message");
+  check("bot: the web reply is waiting for this application, for the ticket's channel",
+    relay && r.text.includes(`"channelId":${channel}`) && relay.channelMessage?.content === "A web reply for Discord." && relay.nonce?.length === 22, r.body);
+  r = await bot("POST", t + `deliveries/${relay.id}/delivered`, { discordMessageId: snowflake() });
+  check("bot: the relay reports it delivered", r.status === 204, r.status);
+  r = await bot("POST", t + "deliveries/claim", { applicationId: app, limit: 10 });
+  check("bot: a delivered reply is never handed out again", r.body?.deliveries?.length === 0, r.body);
+
+  r = await bot("GET", t + `discord/tickets/${number}/transcript`);
+  check("bot: the transcript has the public thread and no internal note",
+    r.status === 200 && r.type?.startsWith("text/plain") && r.text.includes("A web reply for Discord.") && !r.text.includes("Internal: not for"), r.status);
+
+  r = await owner.request("PATCH", `/api/helpdesk/tenants/${key}/staff/tickets/${number}`, { json: { status: "closed" } });
+  check("bot: staff close the ticket on the web", r.status === 200, r.status);
+  r = await bot("POST", t + "deliveries/claim", { applicationId: app, limit: 10 });
+  const close = r.body?.deliveries?.find((d) => d.kind === "channel_close");
+  check("bot: the web close asks the bot to remove the ticket's channel", close && r.text.includes(`"channelId":${channel}`), r.body);
+  r = await bot("POST", t + `deliveries/${close.id}/delivered`, { discordMessageId: channel });
+  check("bot: the channel close is reported done", r.status === 204, r.status);
+  r = await member.get(`/api/helpdesk/tenants/${key}/me/tickets/${number}/transcript`);
+  check("bot: the member downloads the transcript from the portal, without the note",
+    r.status === 200 && r.text.includes("Said in Discord.") && !r.text.includes("Internal: not for"), r.status);
+
+  r = await bot("POST", t + `discord/channels/${channel}/messages`, { discordUserId: memberId, discordMessageId: snowflake(), content: "x",
+    discord: { ...facts(memberId, "Discord Member"), guildId: snowflake() } });
+  check("bot: a request naming another server is not found", r.status === 404, r.status);
+  r = await bot("POST", t + `discord/tickets/${number}/actions`, { actorSub: "someone-else", action: "close", discord: facts(memberId, "Discord Member") });
+  check("bot: a community's actor is never a subject from the body", r.status === 400, r.status);
 }
 
 doubles.listen(PORT, "0.0.0.0", async () => {

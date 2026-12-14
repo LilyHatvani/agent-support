@@ -23,6 +23,8 @@
   <ItemGroup>
     <ProjectReference Include="..\AgentSupport.Core\AgentSupport.Core.csproj" />
     <ProjectReference Include="..\AgentSupport.Client\AgentSupport.Client.csproj" />
+    <!-- The same image runs the Ticket Bot (AGENT_SUPPORT_ROLE=bot): it talks to this service over the bot routes only. -->
+    <ProjectReference Include="..\AgentSupport.Discord\AgentSupport.Discord.csproj" />
   </ItemGroup>
 
   <ItemGroup>
