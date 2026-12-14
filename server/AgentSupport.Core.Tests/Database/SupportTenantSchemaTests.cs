@@ -247,6 +247,9 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "vw_support_ticket_events", "vw_support_ticket_refs", "vw_support_attachments", "vw_support_upload_records",
             "vw_support_transport_bindings", "vw_support_delivery_owners", "vw_support_deliveries",
             "vw_support_discord_settings", "vw_support_jobs", "vw_support_legacy_map", "vw_support_ticket_summary",
+            // Requests (0005_requests.sql).
+            "vw_support_request_kinds", "vw_support_requests", "vw_support_request_filings", "vw_support_request_files",
+            "vw_support_request_events", "vw_support_request_reporter_events", "vw_support_request_links",
         };
         // Every view is either in this list or one of the deliberately global reads, so a new view can't skip it. The
         // standalone core's are global: accounts, logins and sessions belong to the instance, not to a tenant, and its
@@ -330,6 +333,16 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "fn_support_set_member_role(p_tenant_id uuid, p_actor uuid, p_account_id uuid, p_role text)",
             "fn_support_set_member_facts(p_tenant_id uuid, p_account_id uuid, p_discord_admin boolean, p_discord_role_ids bigint[])",
             "fn_support_set_community_staff_roles(p_tenant_id uuid, p_actor uuid, p_application_id bigint, p_support_role_id bigint, p_admin_role_id bigint)",
+            // Requests (0005_requests.sql).
+            "fn_support_file_request(p_tenant_id uuid, p_reporter_identity_id uuid, p_filing_id uuid, p_kind text, p_title text, p_summary text, p_bug jsonb, p_source text, p_client_request_id text, p_files jsonb, p_via_caller text)",
+            "fn_support_set_request_status(p_tenant_id uuid, p_number bigint, p_actor_identity_id uuid, p_status text, p_note text, p_staff_note text, p_resolution_note text, p_via_caller text)",
+            "fn_support_update_request(p_tenant_id uuid, p_number bigint, p_actor_identity_id uuid, p_title text, p_priority text, p_area text, p_assignee_identity_id uuid, p_clear_assignee boolean, p_staff_note text, p_via_caller text)",
+            "fn_support_merge_request(p_tenant_id uuid, p_number bigint, p_into_number bigint, p_actor_identity_id uuid, p_note text, p_staff_note text, p_via_caller text)",
+            "fn_support_mark_request_shipped(p_tenant_id uuid, p_number bigint, p_actor_identity_id uuid, p_ref text, p_note text, p_staff_note text, p_via_caller text)",
+            "fn_support_ask_request_reporter(p_tenant_id uuid, p_number bigint, p_actor_identity_id uuid, p_question text, p_idempotency_key text, p_filing_id uuid, p_subject text, p_via_caller text)",
+            "fn_support_revert_request_event(p_tenant_id uuid, p_number bigint, p_event_id bigint, p_actor_identity_id uuid, p_via_caller text)",
+            "fn_support_upsert_request_kind(p_tenant_id uuid, p_kind text, p_label text, p_description text, p_form text, p_is_active boolean, p_sort_order integer)",
+            "fn_support_erase_requests(p_tenant_id uuid, p_job_id uuid)",
         ];
 
         var actual = (await db.RuntimeRowsAsync(

@@ -145,7 +145,9 @@ public sealed class SupportUploadStore(NpgsqlDataSource dataSource) : ISupportUp
         if (objectKeys.Count == 0) return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
         return SupportDb.ReadAsync<IReadOnlySet<string>>(dataSource, tenantId, async (connection, transaction) =>
             (await connection.QueryAsync<string>(new CommandDefinition(
-                "SELECT object_key FROM support.vw_support_attachments WHERE tenant_id = @tenant_id AND object_key = ANY(@keys)",
+                // A ticket's attachments and a request filing's files (0005_requests.sql) both live under t/{tenant}/.
+                "SELECT object_key FROM support.vw_support_attachments WHERE tenant_id = @tenant_id AND object_key = ANY(@keys) " +
+                "UNION SELECT object_key FROM support.vw_support_request_files WHERE tenant_id = @tenant_id AND object_key = ANY(@keys)",
                 new { tenant_id = tenantId, keys = objectKeys.Distinct(StringComparer.Ordinal).ToArray() },
                 transaction, cancellationToken: cancellationToken))).ToHashSet(StringComparer.Ordinal), cancellationToken);
     }
