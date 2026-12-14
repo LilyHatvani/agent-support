@@ -12,7 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The gateway only (decision 0002, checked at 3.20.2 on 2026-12-14: the latest stable; the version Echo of Dreams runs). -->
+    <!-- The gateway only (decision 0002, checked at 3.20.2 on 2026-12-14: the latest stable). -->
     <PackageReference Include="Discord.Net.WebSocket" Version="3.20.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
   </ItemGroup>

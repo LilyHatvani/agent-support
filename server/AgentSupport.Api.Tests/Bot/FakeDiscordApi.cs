@@ -18,7 +18,8 @@ public sealed class FakeDiscordApi : HttpMessageHandler
     public const string ApiBase = "https://discord.test/api/v10/";
     public const string CdnBase = "https://cdn.discord.test/";
 
-    private long _next = 1_300_000_000_000_000_000;
+    // Process-wide, as Discord's ids are unique: tests share one database, where a channel id binds once.
+    private static long _next = 1_300_000_000_000_000_000;
     private readonly object _gate = new();
 
     public sealed record Channel(ulong Id, ulong GuildId, int Type, string Name, ulong? ParentId, JsonArray Overwrites)
