@@ -107,7 +107,9 @@ public sealed class TicketViews(
             .Where(n => !n.Value.Erased && n.Value.Subject is not null && (n.Value.RefreshedAt is not { } at || now - at > NameFreshness))
             .Take(AgentSupport.Client.Wire.SupportAdapter.MaxProfileSubjects)
             .ToArray();
-        if (stale.Length == 0 || tenant.IdentityIssuer is not { } issuer) return names;
+        // Only the adapter's tenant asks the adapter: a community's people are none of its business.
+        if (stale.Length == 0 || tenant.IdentityIssuer is not { } issuer || tenant.CapabilitySource != AgentSupport.Core.Tenants.SupportCapabilitySource.Adapter)
+            return names;
 
         try
         {

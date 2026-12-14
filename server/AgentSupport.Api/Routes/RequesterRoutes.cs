@@ -95,6 +95,8 @@ public static class RequesterRoutes
                 : ApiResults.NotFound();
 
         // each reference judged by the platform as this person, now; one they can't see stops the filing.
+        if (refs.Count > 0 && person.Tenant.CapabilitySource != AgentSupport.Core.Tenants.SupportCapabilitySource.Adapter)
+            return ApiResults.Error(StatusCodes.Status422UnprocessableEntity, SupportErrorCodes.RefNotAllowed, "This desk takes no linked items.");
         if (refs.Count > 0)
         {
             var answer = await adapter.ResolveRefsAsync(person.Caller.Subject, refs.Select(r => r.ToString()).ToArray(), http.RequestAborted);

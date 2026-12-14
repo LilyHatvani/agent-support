@@ -16,6 +16,8 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- The attachment bucket: presigned POST policies, the seal copy, head and delete on any S3-compatible store. -->
     <PackageReference Include="AWSSDK.S3" Version="4.0.104.12" />
+    <!-- Discord and Google sign-in (agent-kit, consumed, never copied). -->
+    <PackageReference Include="AgentKit.ProviderSignIn" Version="0.1.23" />
   </ItemGroup>
 
   <ItemGroup>

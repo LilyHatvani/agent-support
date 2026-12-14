@@ -2,6 +2,7 @@ using System.Reflection;
 using AgentSupport.About;
 using AgentSupport.Api.Auth;
 using AgentSupport.Api.Hosting;
+using AgentSupport.Api.Standalone;
 using AgentSupport.Core;
 using AgentSupport.Core.Logging;
 using AgentSupport.Demo;
@@ -41,6 +42,7 @@ builder.Services.AddSingleton<ILoggerFactory>(
 
 builder.Services.AddDemo(builder.Configuration);
 builder.Services.AddSupportApi();
+builder.Services.AddStandaloneSignIn(builder.Configuration);
 
 var app = builder.Build();
 
@@ -51,10 +53,9 @@ var database = app.Services.GetRequiredService<SupportDatabaseConnection>();
 if (database.IsConfigured
     && !string.Equals(app.Configuration["SUPPORT_MIGRATE_AT_BOOT"], "false", StringComparison.OrdinalIgnoreCase))
 {
-    // A failed script throws, naming it: the host doesn't start on a half-migrated schema (each script is one transaction).
-    var migrated = await SupportSchema.MigrateAsync(database.OwnerConnectionString);
-    startup.Log(LogLevel.Info,
-        $"Schema: {migrated.Applied.Count} script(s) applied{(migrated.Applied.Count > 0 ? " (" + string.Join(", ", migrated.Applied) + ")" : "")}, {migrated.AlreadyApplied} already.");
+    // A failed script is logged by name and stops the host: it never starts on a half-migrated schema (each script is
+    // one transaction).
+    await BootMigration.RunAsync(database.OwnerConnectionString, startup);
 }
 var callers = app.Services.GetRequiredService<ServiceCallerSecrets>().Configured;
 startup.Log(LogLevel.Info,
@@ -69,6 +70,9 @@ app.UseStaticFiles(new StaticFileOptions
 
 // The engine: its gates act on their own prefixes only (/api/helpdesk, the internal service prefix).
 app.UseSupportApi();
+// The standalone core: sign-in and setup, the instance's communities, and the console (docs/ROADMAP.md AS3).
+app.MapStandaloneSignIn();
+app.MapCommunityRoutes();
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
 app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));

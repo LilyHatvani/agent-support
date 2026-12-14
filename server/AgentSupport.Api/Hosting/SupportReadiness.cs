@@ -52,7 +52,22 @@ public sealed class SupportReadinessProbe(
         }
 
         var tenant = await tenants.GetByKeyAsync(key, cancellationToken);
-        if (tenant is null) return Report(SetIssuerResult.NotFound, $"the integrated tenant '{key}' doesn't exist");
+        if (tenant is null)
+        {
+            // Configuration names it, so it is made here: provisioning, as the import's seed was, for an importer to fill
+            // before it activates. A community under the key, or another integrated tenant, refuses and stays not ready.
+            try
+            {
+                if (await tenants.EnsureIntegratedAsync(key, cancellationToken))
+                    _logger.Log(LogLevel.Info, $"The integrated tenant '{key}' was created (provisioning).");
+            }
+            catch (SupportRefusalException refused)
+            {
+                return Report(SetIssuerResult.Conflict, $"the integrated tenant '{key}' can't be created ({refused.DatabaseCode})");
+            }
+            tenant = await tenants.GetByKeyAsync(key, cancellationToken);
+            if (tenant is null) return Report(SetIssuerResult.NotFound, $"the integrated tenant '{key}' doesn't exist");
+        }
         // Only an integrated tenant takes its issuer from here: a community tenant under that key is never stamped.
         if (tenant.Kind != SupportTenantKind.Integrated)
             return Report(SetIssuerResult.Conflict, $"the tenant '{key}' isn't the integrated tenant");

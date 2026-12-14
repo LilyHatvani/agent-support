@@ -30,9 +30,12 @@ public enum FanOutActor
 /// The write it follows has committed: a failure here is logged and never fails the person's request. A Discord relay
 /// before the integrated tenant has its delivery owner (set at) is expected and logged at Debug.
 /// </remarks>
-public sealed class SupportFanOut(ISupportOutboxStore outbox, ISupportIdentityStore identities, ILoggerFactory loggerFactory)
+public sealed class SupportFanOut(ISupportOutboxStore outbox, ISupportIdentityStore identities, ISupportTenantStore tenants, ILoggerFactory loggerFactory)
 {
     private readonly ILogger _logger = loggerFactory.Create<SupportFanOut>();
+
+    /// <summary>Per tenant, whether its people are the adapter's (a tenant's capability source never changes).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> _adapterTenants = new();
 
     /// <summary>A ticket was opened.</summary>
     public Task TicketCreatedAsync(Guid tenantId, long number) =>
@@ -129,8 +132,12 @@ public sealed class SupportFanOut(ISupportOutboxStore outbox, ISupportIdentitySt
         }
     }
 
-    private Task EnqueueAsync<T>(Guid tenantId, long number, string kind, T payload, string key, Guid? recipient, Guid? messageId = null, bool strict = false) =>
-        WriteAsync(tenantId, new NewSupportDelivery
+    private async Task EnqueueAsync<T>(Guid tenantId, long number, string kind, T payload, string key, Guid? recipient, Guid? messageId = null, bool strict = false)
+    {
+        // Events and notifications go to the adapter, which serves the integrated tenant's people only: a community's
+        // tickets tell it nothing.
+        if (!await AdapterTenantAsync(tenantId, strict)) return;
+        await WriteAsync(tenantId, new NewSupportDelivery
         {
             TicketNumber = number,
             OwnerKind = DeliveryOwnerKinds.Adapter,
@@ -140,6 +147,23 @@ public sealed class SupportFanOut(ISupportOutboxStore outbox, ISupportIdentitySt
             RecipientIdentityId = recipient,
             MessageId = messageId,
         }, strict);
+    }
+
+    private async Task<bool> AdapterTenantAsync(Guid tenantId, bool strict)
+    {
+        if (_adapterTenants.TryGetValue(tenantId, out var known)) return known;
+        try
+        {
+            if (await tenants.GetByIdAsync(tenantId) is not { } tenant) return true;
+            return _adapterTenants[tenantId] = tenant.CapabilitySource == AgentSupport.Core.Tenants.SupportCapabilitySource.Adapter;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !strict)
+        {
+            // Unknown: write as before, and the enqueue's own failure (if any) is logged there.
+            _logger.Log(LogLevel.Debug, $"Couldn't read tenant {tenantId:D}: {ex.GetType().Name}.");
+            return true;
+        }
+    }
 
     private Task EnqueueDiscordAsync(Guid tenantId, long number, string kind, string payload, string key, Guid? messageId) =>
         WriteAsync(tenantId, new NewSupportDelivery
