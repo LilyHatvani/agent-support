@@ -219,13 +219,19 @@ public sealed record DiscordTicket(
     string? CategoryName,
     string? AssigneeName,
     DateTimeOffset CreatedAt,
-    ulong? ChannelId);
+    ulong? ChannelId)
+{
+    /// <summary>On a community: the requester's Discord id, when they have one (the bot gives them a reopened ticket's new channel).</summary>
+    public ulong? RequesterDiscordUserId { get; init; }
+}
 
 public sealed record DiscordTicketPage(IReadOnlyList<DiscordTicket> Items, string? NextCursor);
 
 /// <summary>
-/// <c>POST discord/tickets/{n}/actions</c>: <c>close|status|assign|note</c>. <see cref="Status"/> for <c>status</c>,
-/// <see cref="AssigneeSub"/> for <c>assign</c> (null unassigns), <see cref="Content"/> for <c>note</c>.
+/// <c>POST discord/tickets/{n}/actions</c>: <c>close|reopen|bind|status|assign|note</c>. <see cref="Status"/> for <c>status</c>,
+/// <see cref="AssigneeSub"/> for <c>assign</c> (null unassigns; on a community <see cref="AssigneeDiscordUserId"/> with
+/// <see cref="AssigneeFacts"/>, what the bot saw of them), <see cref="Content"/> for <c>note</c>, <see cref="Reason"/> for
+/// <c>close</c> and <c>reopen</c>, <see cref="ChannelId"/> for <c>bind</c> (a new channel for an open ticket with none).
 /// </summary>
 public sealed record DiscordTicketActionRequest(
     string? ActorSub,
@@ -236,7 +242,8 @@ public sealed record DiscordTicketActionRequest(
     string? Content = null,
     string? Reason = null,
     ulong? AssigneeDiscordUserId = null,
-    ulong? ChannelId = null);
+    ulong? ChannelId = null,
+    DiscordMemberFact? AssigneeFacts = null);
 
 /// <summary>A category as <c>/ticket-setup category</c> and the open picker see it.</summary>
 public sealed record DiscordCategory(Guid Id, string Name, string? Description, string? Emoji, bool IsActive, string DefaultPriority);
@@ -294,7 +301,11 @@ public sealed record DiscordGuildResolveRequest(ulong ApplicationId);
 /// <see cref="DeliveriesOwned"/> is false when another application owns this community's Discord deliveries (the bot
 /// claims nothing for it and says so).
 /// </summary>
-public sealed record DiscordGuildResolution(string TenantKey, string Name, string? TicketUrlTemplate, string? PortalUrl, bool DeliveriesOwned = true);
+public sealed record DiscordGuildResolution(string TenantKey, string Name, string? TicketUrlTemplate, string? PortalUrl, bool DeliveriesOwned = true)
+{
+    /// <summary>The server's ticket settings (null until it has any): the bot reads them here, as itself, before opening a ticket.</summary>
+    public DiscordTicketSettings? Settings { get; init; }
+}
 
 /// <summary><c>POST discord/guilds/{guildId}/community</c>: makes the server a community, when its actor owns the instance.</summary>
 public sealed record DiscordGuildCommunityRequest(ulong ApplicationId, string Name, DiscordActorFacts Discord);

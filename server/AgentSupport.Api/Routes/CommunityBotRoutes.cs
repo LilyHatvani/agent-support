@@ -49,7 +49,7 @@ public static class CommunityBotRoutes
     /// answer says so (the bot claims nothing for it, and the console shows the mismatch).
     /// </summary>
     private static async Task<IResult> Resolve(
-        HttpContext http, string guildId, SupportCommunityStore communities, ISupportTenantStore tenants, SupportDiscordBotStore botStore,
+        HttpContext http, string guildId, SupportCommunityStore communities, ISupportTransportStore transport, SupportDiscordBotStore botStore,
         BotApplicationSetting bot, StandaloneSettings settings, ILoggerFactory loggerFactory)
     {
         _ = http.ServiceCaller();
@@ -60,7 +60,8 @@ public static class CommunityBotRoutes
         if (!owned)
             loggerFactory.Create("AgentSupport.Bot").Log(LogLevel.Warning,
                 $"Community {community.Key}'s Discord deliveries belong to another application than HELPDESK_BOT_APPLICATION_ID; its relay is idle.");
-        return ApiResults.Ok(Resolution(community, settings, owned));
+        var stored = await transport.GetSettingsAsync(community.TenantId, app, guild, http.RequestAborted);
+        return ApiResults.Ok(Resolution(community, settings, owned) with { Settings = stored is null ? null : BotRoutes.Settings(stored) });
     }
 
     /// <summary>

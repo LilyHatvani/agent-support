@@ -263,7 +263,7 @@ public static class BotRoutes
 
     private static async Task<IResult> Open(
         HttpContext http, ISupportTicketStore tickets, BotActors actors, ISupportTransportStore transport, BotApplicationSetting bot,
-        SupportFanOut fanOut)
+        SupportFanOut fanOut, SupportAccountStore accounts)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
@@ -310,7 +310,7 @@ public static class BotRoutes
             await transport.BindChannelAsync(service.Tenant.Id, created.Number, app, request.GuildId, request.ChannelId, actor, service.CallerId, ct);
             await fanOut.TicketCreatedAsync(service.Tenant.Id, created.Number);
         }
-        return await DiscordTicketAsync(tickets, service, created.Number, ct) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
+        return await DiscordTicketAsync(tickets, service, created.Number, ct, accounts) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
     }
 
     private static async Task<IResult> List(
@@ -353,7 +353,7 @@ public static class BotRoutes
 
     private static async Task<IResult> Act(
         HttpContext http, long number, ISupportTicketStore tickets, ISupportIdentityStore identities, BotActors actors, ISupportTransportStore transport,
-        BotApplicationSetting bot, SupportFanOut fanOut, TenantCapabilities capabilities)
+        BotApplicationSetting bot, SupportFanOut fanOut, TenantCapabilities capabilities, SupportAccountStore accounts)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
@@ -392,6 +392,17 @@ public static class BotRoutes
                     await fanOut.StatusChangedAsync(service.Tenant.Id, reopened, FanOutActor.Staff);
                 break;
             }
+            case "bind":
+            {
+                // A reopened ticket whose channel went: the bot made it a new one.
+                if (!staff) return ApiResults.Error(StatusCodes.Status403Forbidden, SupportErrorCodes.MissingCapability);
+                if (request.ChannelId is not { } bindChannel || !BotActors.IsSnowflake(bindChannel) || bot.Id is not { } bindApp)
+                    throw new BadBodyException("'channelId' is required for bind.");
+                if (ticket.Status == TicketStatus.Closed) return ApiResults.Error(StatusCodes.Status409Conflict, "ticket_closed", "Reopen the ticket first.");
+                if (ticket.Binding is not null) return ApiResults.Error(StatusCodes.Status409Conflict, "already_bound", "The ticket already has a channel.");
+                await transport.BindChannelAsync(service.Tenant.Id, number, bindApp, facts.GuildId, bindChannel, actor, service.CallerId, ct);
+                break;
+            }
             case "assign":
                 Guid? assignee = null;
                 if (service.Tenant.Kind == SupportTenantKind.Community)
@@ -400,7 +411,10 @@ public static class BotRoutes
                     if (request.AssigneeDiscordUserId is { } assigneeUser)
                     {
                         if (!BotActors.IsSnowflake(assigneeUser)) throw new BadBodyException("'assigneeDiscordUserId' is a Discord id.");
-                        assignee = await actors.MemberAsync(service, assigneeUser, null, null, ct);
+                        if (request.AssigneeFacts is { } seen && (seen.UserId != assigneeUser || seen.RoleIds.Count > 250 || seen.RoleIds.Any(r => !BotActors.IsSnowflake(r))))
+                            throw new BadBodyException("'assigneeFacts' are the assignee's.");
+                        assignee = await actors.MemberAsync(service, assigneeUser, null,
+                            request.AssigneeFacts is { Present: true } f ? new DiscordStaffFacts(facts.GuildId, f.IsAdministrator, f.RoleIds.ToArray()) : null, ct);
                         // Only someone who works this community's tickets (a role given here, or the server's rule from
                         // what the bot last saw of them) is assigned one.
                         var names = await identities.GetNamesAsync([assignee.Value], ct);
@@ -435,9 +449,9 @@ public static class BotRoutes
                 if (await tickets.GetAsync(service.Tenant.Id, number, ct) is { } noted) await fanOut.StaffChangeAsync(service.Tenant.Id, noted);
                 break;
             default:
-                throw new BadBodyException("'action' is close, reopen, status, assign or note.");
+                throw new BadBodyException("'action' is close, reopen, bind, status, assign or note.");
         }
-        return await DiscordTicketAsync(tickets, service, number, ct) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
+        return await DiscordTicketAsync(tickets, service, number, ct, accounts) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
     }
 
     private static async Task<IResult> Categories(HttpContext http, ISupportCategoryStore categories)
@@ -659,10 +673,20 @@ public static class BotRoutes
             q["name"].ToString() is { Length: > 0 } name ? name : null);
     }
 
-    private static async Task<DiscordTicket?> DiscordTicketAsync(ISupportTicketStore tickets, ServiceContext service, long number, CancellationToken ct)
+    private static async Task<DiscordTicket?> DiscordTicketAsync(ISupportTicketStore tickets, ServiceContext service, long number, CancellationToken ct,
+        SupportAccountStore? accounts = null)
     {
         var transcript = await tickets.GetTranscriptAsync(service.Tenant.Id, number, ct);
-        return transcript is null ? null : DiscordView(transcript.Ticket, transcript.Names, staff: true);
+        if (transcript is null) return null;
+        var view = DiscordView(transcript.Ticket, transcript.Names, staff: true);
+        // On a community the requester is an account; its Discord login is who the bot gives a reopened ticket's channel.
+        if (accounts is not null && service.Tenant.Kind == SupportTenantKind.Community
+            && transcript.Names.GetValueOrDefault(transcript.Ticket.RequesterIdentityId)?.Subject is { } subject
+            && Guid.TryParseExact(subject, "D", out var account)
+            && (await accounts.AccountAsync(account, ct))?.Logins.FirstOrDefault(l => l.Provider == "discord") is { } login
+            && ulong.TryParse(login.ProviderAccountId, NumberStyles.None, CultureInfo.InvariantCulture, out var discordUser))
+            view = view with { RequesterDiscordUserId = discordUser };
+        return view;
     }
 
     private static DiscordTicket DiscordView(SupportTicketRecord t, IReadOnlyDictionary<Guid, SupportIdentityName> names, bool staff) => new(
@@ -673,7 +697,7 @@ public static class BotRoutes
 
     private static DiscordCategory Category(SupportCategoryRecord c) => new(c.Id, c.Name, c.Description, c.Emoji, c.IsActive, c.DefaultPriority);
 
-    private static DiscordTicketSettings Settings(SupportDiscordSettings s) =>
+    internal static DiscordTicketSettings Settings(SupportDiscordSettings s) =>
         new(s.GuildId, s.TicketChannelCategoryId, s.LogChannelId, s.AdminRoleId, s.SupportRoleId, s.MaxOpenPerRequester, s.WelcomeMessage, s.TicketMode);
 
     private static bool TrySnowflake(string? text, out ulong id) =>

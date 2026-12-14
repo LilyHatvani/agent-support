@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Ticket Bot (docs/ROADMAP.md AS4): the panel, the /ticket commands, the ticket channels or threads, the relay over
+    the engine's outbox, the capture and the catch-up, written once for every bot host. It talks to the service through
+    AgentSupport.Client only (the bot routes), never to the database. Its logic runs against a narrow Discord port (events
+    in, REST out): the REST half is raw HTTP (a relayed message's nonce needs enforce_nonce, which Discord.Net doesn't
+    expose), the gateway half is Discord.Net (decision 0002), a thin adapter.
+  -->
+  <PropertyGroup>
+    <RootNamespace>AgentSupport.Discord</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The gateway only (decision 0002, checked at 3.20.2 on 2026-12-14: the latest stable; the version Echo of Dreams runs). -->
+    <PackageReference Include="Discord.Net.WebSocket" Version="3.20.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentSupport.Client\AgentSupport.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentSupport.Api.Tests" />
+  </ItemGroup>
+
+</Project>

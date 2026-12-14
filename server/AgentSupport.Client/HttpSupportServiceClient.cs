@@ -285,7 +285,9 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
     {
         Require(SupportServiceCallers.Bot);
         ArgumentNullException.ThrowIfNull(discord);
-        var url = "discord/settings" + Query([("guildId", Id(guildId)), ("actorSub", actorSub), .. FactsQuery(discord)]);
+        // The facts carry the server (guildId): one parameter, never two (a repeated one reads as "a,b" and is refused).
+        if (discord.GuildId != guildId) throw new ArgumentException("The facts name another server than the settings asked for.", nameof(discord));
+        var url = "discord/settings" + Query([("actorSub", actorSub), .. FactsQuery(discord)]);
         using var response = await SendAsync(HttpMethod.Get, url, null, cancellationToken);
         return await ReadOrNullOnNotFoundAsync<DiscordTicketSettings>(response, cancellationToken);
     }
