@@ -60,6 +60,48 @@ public sealed class SupportStandaloneTests(SupportDatabaseFixture db) : IClassFi
     }
 
     [Fact]
+    public async Task A_token_spent_once_never_claims_again_even_after_another_token_was_used()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = NewToken();
+        var owner = await Accounts.CompleteSetupAsync(first, "discord", DiscordId(), "Owner", ct);
+        var recovered = await Accounts.CompleteSetupAsync(NewToken(), "discord", DiscordId(), "Recovered", ct);
+
+        // The configuration rolled back to the first token: it was spent, so it claims nothing.
+        var rolledBack = await Assert.ThrowsAsync<SupportRefusalException>(() => Accounts.CompleteSetupAsync(first, "discord", DiscordId(), "Old token", ct));
+        Assert.Equal((409, "setup_done"), (rolledBack.Status, rolledBack.Code));
+        Assert.True(await Accounts.SetupSpentAsync(first, ct));
+        Assert.Equal(recovered, (await Accounts.InstanceAsync(ct)).OwnerAccountId);
+        Assert.NotEqual(owner, recovered);
+    }
+
+    [Fact]
+    public async Task Two_owners_taking_each_others_role_at_once_leave_one_owner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = await NewOwnerAsync();
+        var (community, _, _) = await NewCommunityAsync(first);
+        var second = await Accounts.SignInAsync("discord", DiscordId(), "Second", ct);
+        await Communities.SetRoleAsync(community, first, second, CommunityRoles.Owner, ct);
+        // The first is still the instance's owner, who manages every community: make the second the instance's owner's
+        // peer only by role, so each one's right rests on the role the other is taking.
+        await Accounts.CompleteSetupAsync(NewToken(), "discord", DiscordId(), "Someone else", ct);
+
+        var outcomes = await Task.WhenAll(
+            Try(() => Communities.SetRoleAsync(community, first, second, null, ct)),
+            Try(() => Communities.SetRoleAsync(community, second, first, null, ct)));
+
+        Assert.Equal(1, outcomes.Count(ok => ok));
+        Assert.Single(await Communities.RoleHoldersAsync(community, ct), m => m.Role == CommunityRoles.Owner);
+
+        static async Task<bool> Try(Func<Task> call)
+        {
+            try { await call(); return true; }
+            catch (SupportRefusalException) { return false; }
+        }
+    }
+
+    [Fact]
     public async Task A_Discord_member_the_bot_met_first_is_the_same_account_when_they_sign_in_with_Discord()
     {
         var ct = TestContext.Current.CancellationToken;

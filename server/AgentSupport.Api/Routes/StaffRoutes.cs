@@ -189,6 +189,10 @@ public static class StaffRoutes
         {
             var name = (await identities.GetNamesAsync([target], http.RequestAborted)).GetValueOrDefault(target);
             if (name?.Subject is not { } sub) return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff);
+            // Only a person of this tenant: another tenant's identity is never looked up here, so a community's account
+            // is never asked of the adapter, nor the adapter's people of a community.
+            if (person.Tenant.IdentityIssuer is not { } issuer || await identities.FindAsync(issuer, sub, http.RequestAborted) != target)
+                return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
             switch (await capabilities.GetAsync(person.Tenant, sub, AccessKind.Write, http.RequestAborted))
             {
                 case CapabilityLookup.Fresh { Snapshot: var snapshot } when snapshot.Grants(SupportCapabilities.TicketAct):

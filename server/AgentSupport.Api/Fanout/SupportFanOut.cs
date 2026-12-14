@@ -154,14 +154,16 @@ public sealed class SupportFanOut(ISupportOutboxStore outbox, ISupportIdentitySt
         if (_adapterTenants.TryGetValue(tenantId, out var known)) return known;
         try
         {
-            if (await tenants.GetByIdAsync(tenantId) is not { } tenant) return true;
+            // No such tenant: nothing to tell anyone (the enqueue would be refused too).
+            if (await tenants.GetByIdAsync(tenantId) is not { } tenant) return false;
             return _adapterTenants[tenantId] = tenant.CapabilitySource == AgentSupport.Core.Tenants.SupportCapabilitySource.Adapter;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !strict)
         {
-            // Unknown: write as before, and the enqueue's own failure (if any) is logged there.
-            _logger.Log(LogLevel.Debug, $"Couldn't read tenant {tenantId:D}: {ex.GetType().Name}.");
-            return true;
+            // Unknown: written for nobody rather than for the adapter, so a community's ticket never reaches it. The
+            // integrated tenant's event is lost with it, as any fan-out failure is: logged, never failing the request.
+            _logger.Log(LogLevel.Warning, ex, $"Couldn't read tenant {tenantId:D}; its events and notifications for this change were not enqueued.");
+            return false;
         }
     }
 

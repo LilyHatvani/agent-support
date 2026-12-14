@@ -193,6 +193,70 @@ public sealed class StandaloneDeskTests : IClassFixture<SupportDatabaseFixture>,
     }
 
     [Fact]
+    public async Task Plain_staff_can_neither_take_an_owners_role_nor_make_an_account_by_giving_one()
+    {
+        var key = await CommunityAsync();
+        var staffDiscord = Snowflake();
+        await _owner.PostAsJsonAsync($"/api/communities/{key}/staff", new { discordUserId = staffDiscord, role = "staff" });
+        var staff = await _host.SignedInAsync(staffDiscord, "Plain Staff");
+        var ownerId = (await Json(await _owner.GetAsync("/api/auth/me"))).GetProperty("accountId").GetString();
+        var stranger = Snowflake();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await staff.DeleteAsync($"/api/communities/{key}/staff/{ownerId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await staff.PostAsJsonAsync($"/api/communities/{key}/staff", new { discordUserId = stranger, role = "staff" })).StatusCode);
+
+        var roles = await Json(await _owner.GetAsync($"/api/communities/{key}/staff"));
+        Assert.Contains(roles.EnumerateArray(), r => r.GetProperty("accountId").GetString() == ownerId && r.GetProperty("role").GetString() == "owner");
+        Assert.Equal(0L, await _db.ScalarAsync<long>(
+            "SELECT count(*) FROM support.support_account_logins WHERE provider = 'discord' AND provider_account_id = @id", ("id", stranger)));
+    }
+
+    [Fact]
+    public async Task An_integrated_staffer_assigning_a_community_identity_is_refused_and_the_adapter_never_hears_of_it()
+    {
+        await _db.ExecuteAsync("""
+            UPDATE support.support_tenants SET state = 'active', activated_at = COALESCE(activated_at, NOW()), identity_issuer = @issuer
+            WHERE key = @key
+            """, ("issuer", SupportDatabaseFixture.IntegratedIssuer), ("key", SupportDatabaseFixture.IntegratedTenantKey));
+        _host.Adapter.Staff("platform-staff-1", "Platform Staff", "ticket.view", "ticket.act");
+        var main = SupportDatabaseFixture.IntegratedTenantKey;
+        using var platformRequester = Bearer("platform-user-9");
+        var opened = await platformRequester.PostAsJsonAsync($"/api/helpdesk/tenants/{main}/me/tickets",
+            new { subject = "Platform ticket", content = "Hello.", clientRequestId = Guid.NewGuid().ToString("N") });
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        var number = (await Json(opened)).GetProperty("number").GetInt64();
+
+        // A community member's identity id, as staff of that community would see it.
+        var key = await CommunityAsync();
+        var category = await CategoryAsync(_owner, key);
+        var member = await _host.SignedInAsync(Snowflake(), "Community Member");
+        var theirs = await OpenAsync(member, key, category);
+        var row = (await Json(await _owner.GetAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{theirs}"))).GetProperty("requester");
+        var communityIdentity = row.GetProperty("identityId").GetString();
+        var memberSubject = row.GetProperty("subject").GetString();
+
+        using var platformStaff = Bearer("platform-staff-1");
+        var before = _host.Adapter.CapabilityCalls;
+        var assign = await platformStaff.PostAsJsonAsync($"/api/helpdesk/tenants/{main}/staff/tickets/{number}/assign", new { assignee = communityIdentity });
+
+        Assert.Equal(HttpStatusCode.Conflict, assign.StatusCode);
+        // The adapter was asked about the caller (a write asks fresh), and about nobody else.
+        Assert.Equal(before + 1, _host.Adapter.CapabilityCalls);
+        Assert.False(_host.Adapter.Answers.ContainsKey(memberSubject!));
+        var after = await Json(await platformStaff.GetAsync($"/api/helpdesk/tenants/{main}/staff/tickets/{number}"));
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("assignee").ValueKind);
+    }
+
+    private HttpClient Bearer(string sub)
+    {
+        var client = _host.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _host.Tokens.Mint(DateTimeOffset.UtcNow, sub));
+        return client;
+    }
+
+    [Fact]
     public async Task An_attachment_goes_through_the_bucket_and_back_to_staff()
     {
         var key = await CommunityAsync();

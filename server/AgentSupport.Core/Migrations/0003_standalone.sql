@@ -62,17 +62,23 @@ CREATE TABLE IF NOT EXISTS support.support_sessions (
 SELECT support.support_ensure('ix_support_sessions_account',
     'CREATE INDEX ix_support_sessions_account ON support.support_sessions (account_id)');
 
--- The instance: one row. Its owner is whoever completed setup with the configured setup token; the token's SHA-256 is
--- kept once used, so the same token can't claim it again, and a new token reopens setup (a lost owner's way back).
+-- The instance: one row. Its owner is whoever completed setup with the configured setup token. A new token reopens
+-- setup (a lost owner's way back).
 CREATE TABLE IF NOT EXISTS support.support_instance (
     id                  BOOLEAN     PRIMARY KEY DEFAULT TRUE,
     owner_account_id    UUID        NULL REFERENCES support.support_accounts (id),
-    setup_used_hash     BYTEA       NULL,
     claimed_at          TIMESTAMPTZ NULL,
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT support_instance_one_row CHECK (id),
-    CONSTRAINT support_instance_hash_length CHECK (setup_used_hash IS NULL OR octet_length(setup_used_hash) = 32),
     CONSTRAINT support_instance_claimed CHECK ((owner_account_id IS NULL) = (claimed_at IS NULL))
+);
+
+-- Every setup token ever spent (its SHA-256), not only the last: a configuration rolled back to an older token, which
+-- may have leaked since, can't claim the instance again.
+CREATE TABLE IF NOT EXISTS support.support_setup_spent (
+    token_hash  BYTEA       PRIMARY KEY,
+    spent_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT support_setup_spent_hash_length CHECK (octet_length(token_hash) = 32)
 );
 
 INSERT INTO support.support_instance (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING;
@@ -320,9 +326,9 @@ BEGIN
 END;
 $$;
 
--- Claims the instance with the setup token: whoever completes setup becomes its owner, and the token is spent. Open
--- while the configured token (its SHA-256, p_token_hash) isn't the one last spent: a new token reopens it, and the
--- sign-in that completes it becomes the owner (the lost owner's way back; every community and ticket stays).
+-- Claims the instance with the setup token: whoever completes setup becomes its owner, and the token is spent for
+-- good. Open while the configured token (its SHA-256, p_token_hash) has never been spent: a new token reopens it, and
+-- the sign-in that completes it becomes the owner (the lost owner's way back; every community and ticket stays).
 CREATE OR REPLACE FUNCTION support.fn_support_complete_setup(
     p_token_hash BYTEA, p_provider TEXT, p_provider_account_id TEXT, p_display_name TEXT DEFAULT NULL)
 RETURNS UUID
@@ -338,12 +344,12 @@ BEGIN
         PERFORM support_refuse(422, 'setup_token_invalid');
     END IF;
     SELECT * INTO v_i FROM support_instance WHERE id FOR UPDATE;
-    IF v_i.setup_used_hash IS NOT DISTINCT FROM p_token_hash THEN
+    IF EXISTS (SELECT 1 FROM support_setup_spent s WHERE s.token_hash = p_token_hash) THEN
         PERFORM support_refuse(409, 'setup_done');
     END IF;
     v_account := support_account_for_login(p_provider, p_provider_account_id, p_display_name);
-    UPDATE support_instance SET owner_account_id = v_account, setup_used_hash = p_token_hash,
-        claimed_at = NOW(), updated_at = NOW()
+    INSERT INTO support_setup_spent (token_hash) VALUES (p_token_hash);
+    UPDATE support_instance SET owner_account_id = v_account, claimed_at = NOW(), updated_at = NOW()
     WHERE id;
     PERFORM support_admin_event(NULL, 'instance_claimed', v_account, v_account,
         jsonb_build_object('previous_owner', v_i.owner_account_id, 'provider', p_provider));
@@ -599,8 +605,12 @@ SELECT s.id_hash, s.account_id, s.provider, s.provider_account_id, s.created_at,
 FROM support.support_sessions s;
 
 CREATE OR REPLACE VIEW support.vw_support_instance AS
-SELECT i.owner_account_id, i.setup_used_hash, i.claimed_at
+SELECT i.owner_account_id, i.claimed_at
 FROM support.support_instance i;
+
+CREATE OR REPLACE VIEW support.vw_support_setup_spent AS
+SELECT s.token_hash, s.spent_at
+FROM support.support_setup_spent s;
 
 CREATE OR REPLACE VIEW support.vw_support_communities AS
 SELECT t.id AS tenant_id, t.key, t.guild_id, t.state, c.name, c.created_at

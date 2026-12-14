@@ -13,8 +13,8 @@ public sealed record AccountView(Guid AccountId, string? DisplayName, IReadOnlyL
 /// <summary>A live session (<c>support.vw_support_sessions</c>).</summary>
 public sealed record SessionRow(Guid AccountId, string Provider, string ProviderAccountId, DateTimeOffset ExpiresAt);
 
-/// <summary>Who owns the instance, and the setup token last spent (its SHA-256), from <c>support.vw_support_instance</c>.</summary>
-public sealed record InstanceState(Guid? OwnerAccountId, byte[]? SetupUsedHash);
+/// <summary>Who owns the instance (<c>support.vw_support_instance</c>).</summary>
+public sealed record InstanceState(Guid? OwnerAccountId);
 
 /// <summary>
 /// Accounts, their provider logins, sessions and the instance's owner: the standalone sign-in's half in the schema
@@ -71,8 +71,17 @@ public sealed class SupportAccountStore(NpgsqlDataSource dataSource)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var row = await connection.QuerySingleOrDefaultAsync<InstanceRow>(new CommandDefinition(
-            "SELECT owner_account_id, setup_used_hash FROM support.vw_support_instance", cancellationToken: cancellationToken));
-        return new InstanceState(row?.owner_account_id, row?.setup_used_hash);
+            "SELECT owner_account_id FROM support.vw_support_instance", cancellationToken: cancellationToken));
+        return new InstanceState(row?.owner_account_id);
+    }
+
+    /// <summary>Whether the setup token with this SHA-256 was ever spent: a spent token never claims the instance again.</summary>
+    public async Task<bool> SetupSpentAsync(byte[] tokenHash, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT 1 FROM support.vw_support_setup_spent WHERE token_hash = @hash)",
+            new { hash = tokenHash }, cancellationToken: cancellationToken));
     }
 
     public async Task<AccountView?> AccountAsync(Guid accountId, CancellationToken cancellationToken)
@@ -148,7 +157,6 @@ public sealed class SupportAccountStore(NpgsqlDataSource dataSource)
     private sealed class InstanceRow
     {
         public Guid? owner_account_id { get; init; }
-        public byte[]? setup_used_hash { get; init; }
     }
 
     private sealed class AccountRow

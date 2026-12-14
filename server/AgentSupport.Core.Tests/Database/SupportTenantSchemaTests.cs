@@ -258,7 +258,7 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             {
                 "vw_support_directory_counts", "vw_support_identities", "vw_support_tenant_directory", "vw_support_tenants",
                 "vw_support_accounts", "vw_support_account_logins", "vw_support_sessions", "vw_support_instance",
-                "vw_support_communities", "vw_support_community_members", "vw_support_admin_events",
+                "vw_support_communities", "vw_support_community_members", "vw_support_admin_events", "vw_support_setup_spent",
             })
             .Order(StringComparer.Ordinal), all);
 

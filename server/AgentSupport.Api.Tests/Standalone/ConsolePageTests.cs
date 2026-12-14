@@ -100,6 +100,18 @@ public sealed class ConsolePageTests : IClassFixture<SupportDatabaseFixture>, IA
     }
 
     [Fact]
+    public async Task Every_form_the_page_script_sends_posts_natively_so_what_was_written_never_lands_in_a_url()
+    {
+        foreach (var path in new[] { $"/c/{_key}/inbox/{_number}", $"/c/{_key}/settings", "/console" })
+        {
+            var html = await _owner.GetStringAsync(path);
+            var forms = System.Text.RegularExpressions.Regex.Matches(html, "<form[^>]*data-api=[^>]*>");
+            Assert.NotEmpty(forms);
+            Assert.All(forms, f => Assert.Contains("method=\"post\"", f.Value));
+        }
+    }
+
+    [Fact]
     public async Task Pages_that_attach_files_may_post_to_the_bucket_and_no_page_may_reach_anywhere_else()
     {
         var attach = (await _member.GetAsync($"/c/{_key}/tickets/new")).Headers.GetValues("Content-Security-Policy").Single();

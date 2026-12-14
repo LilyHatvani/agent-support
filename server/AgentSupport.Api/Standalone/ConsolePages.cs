@@ -69,10 +69,8 @@ internal static class ConsolePages
     private static async Task<IResult> Setup(HttpContext http, IConfiguration c, ProviderSignInFlow flow, StandaloneSettings settings,
         SupportAccountStore accounts, string? error)
     {
-        var instance = await accounts.InstanceAsync(http.RequestAborted);
-        var configured = settings.SetupToken is { } token;
-        var spent = configured && instance.SetupUsedHash is { Length: 32 } used
-            && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(used, StandaloneSettings.Hash(settings.SetupToken!));
+        var configured = settings.SetupToken is not null;
+        var spent = configured && await accounts.SetupSpentAsync(StandaloneSettings.Hash(settings.SetupToken!), http.RequestAborted);
         string body;
         if (!configured)
             body = $"<p>Setup is closed: Support__SetupToken isn't set on the server (at least {StandaloneSettings.SetupTokenMinLength} characters). Set it, then come back here.</p>";
@@ -82,7 +80,7 @@ internal static class ConsolePages
             body = "<p>Set up Discord or Google sign-in first (Support__Auth__Discord__ClientId and __ClientSecret), then come back here.</p>";
         else
             body = $"""
-                <form class="card fields narrow" data-api="POST /api/auth/setup" data-navigate="url">
+                <form class="card fields narrow" method="post" data-api="POST /api/auth/setup" data-navigate="url">
                   <label>Setup token<input name="token" type="password" required autocomplete="off" minlength="{StandaloneSettings.SetupTokenMinLength}"
                     placeholder="The value of Support__SetupToken"></label>
                   <div class="row end">{Desk.Refusal}{string.Concat(flow.EnabledProviders.Select(p =>
@@ -122,7 +120,7 @@ internal static class ConsolePages
                   {(all.Count == 0 ? "<p class=\"meta\">None yet: make the first one below.</p>" : "<ul class=\"plain-list\">" + string.Concat(all.Select(x =>
                       $"<li><a href=\"/c/{H(x.Key)}/inbox\">{H(x.Name)}</a> <span class=\"meta\">/c/{H(x.Key)} · server {x.GuildId}</span></li>")) + "</ul>")}
                 </div>
-                <form class="card fields" data-api="POST /api/instance/communities" data-after="/c/:key/settings">
+                <form class="card fields" method="post" data-api="POST /api/instance/communities" data-after="/c/:key/settings">
                   <h2>Make a community</h2>
                   <label>Name<input name="name" required maxlength="100" placeholder="My server"></label>
                   <label>Address<input name="key" required maxlength="32" pattern="[a-z0-9][a-z0-9\-]*" placeholder="my-server"></label>
@@ -136,7 +134,7 @@ internal static class ConsolePages
 
         var other = flow.EnabledProviders.Where(p => me?.Logins.Any(l => l.Provider == p) != true).ToArray();
         var bind = other.Length == 0 ? "" : string.Concat(other.Select(p => $"""
-            <form data-api="POST /api/auth/identities/{H(p)}" data-navigate="url" class="row">
+            <form method="post" data-api="POST /api/auth/identities/{H(p)}" data-navigate="url" class="row">
               <button class="button small" type="submit">Also sign in with {H(ProviderName(p))}</button>{Desk.Refusal}
             </form>
             """));
@@ -182,7 +180,7 @@ internal static class ConsolePages
         var form = cats.Length == 0
             ? "<p class=\"card meta\">This desk takes no tickets yet: its staff haven't made a category. Try again later.</p>"
             : $"""
-                <form class="card fields narrow" data-api="POST /api/helpdesk/tenants/{H(key)}/me/tickets" data-client-id="clientRequestId"
+                <form class="card fields narrow" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/me/tickets" data-client-id="clientRequestId"
                       data-after="/c/{H(key)}/tickets/:number">
                   <label>Subject<input name="subject" required maxlength="300" placeholder="What's it about?"></label>
                   <label>Category<select name="categoryId" required><option value="">Choose one</option>{options}</select></label>
@@ -212,13 +210,13 @@ internal static class ConsolePages
             ? "<p class=\"card meta\">You asked to reopen this ticket. The team will look at it again.</p>"
             : closed
                 ? $"""
-                  <form class="card compose" data-api="POST /api/helpdesk/tenants/{H(key)}/me/tickets/{number}/reopen-request" data-after="reload">
+                  <form class="card compose" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/me/tickets/{number}/reopen-request" data-after="reload">
                     <p>Not solved after all?</p>
                     <div class="row end">{Desk.Refusal}<button class="button" type="submit">Ask to reopen</button></div>
                   </form>
                   """
                 : $"""
-                  <form class="card compose" data-api="POST /api/helpdesk/tenants/{H(key)}/me/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
+                  <form class="card compose" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/me/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
                     <label for="reply">Your reply</label>
                     <textarea id="reply" name="content" rows="4" required maxlength="20000" placeholder="Write a reply"></textarea>
                     {Attach(key, person, bucket, $"/api/helpdesk/tenants/{key}/me/uploads", number)}
@@ -281,9 +279,9 @@ internal static class ConsolePages
         var reopen = t.ReopenRequest is { State: "pending" }
             ? $"""
               <div class="card"><p>{H(t.Requester.DisplayName)} asked to reopen this ticket{(t.ReopenRequest.Note is { Length: > 0 } note ? ": " + H(note) : ".")}</p>
-                <form data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/reopen" data-after="reload" class="row">
+                <form method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/reopen" data-after="reload" class="row">
                   <button class="button primary" type="submit"{why}>Reopen</button>{Desk.Refusal}</form>
-                <form data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/reopen-request/decline" data-after="reload" class="row">
+                <form method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/reopen-request/decline" data-after="reload" class="row">
                   <input name="note" required aria-label="Why not" placeholder="Why not">
                   <button class="button" type="submit"{why}>Decline</button>{Desk.Refusal}</form>
               </div>
@@ -299,7 +297,7 @@ internal static class ConsolePages
               <div class="ticket-main">
                 {reopen}
                 {thread}
-                <form class="card compose" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
+                <form class="card compose" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
                   <label for="reply">Reply to {H(t.Requester.DisplayName)}</label>
                   <textarea id="reply" name="content" rows="4" required maxlength="20000" placeholder="Write a reply"></textarea>
                   <input type="hidden" name="visibility" value="public">
@@ -310,7 +308,7 @@ internal static class ConsolePages
                   {Attach(key, person, bucket, $"/api/helpdesk/tenants/{key}/staff/tickets/{number}/uploads")}
                   <div class="row end">{Desk.Refusal}<button class="button primary" type="submit"{why}>Send reply</button></div>
                 </form>
-                <form class="card compose note" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
+                <form class="card compose note" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
                   <label for="note">Internal note (staff only)</label>
                   <textarea id="note" name="content" rows="2" required maxlength="20000" placeholder="Write a note for the team"></textarea>
                   <input type="hidden" name="visibility" value="internal">
@@ -318,11 +316,11 @@ internal static class ConsolePages
                 </form>
               </div>
               <aside class="ticket-side">
-                <form class="card fields" data-api="PATCH /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}" data-changed-only data-after="reload">
+                <form class="card fields" method="post" data-api="PATCH /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}" data-changed-only data-after="reload">
                   {fields}
                   <div class="row end">{Desk.Refusal}<button class="button primary" type="submit"{why}>Save</button></div>
                 </form>
-                <form class="card fields" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/assign" data-after="reload">
+                <form class="card fields" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/assign" data-after="reload">
                   {Desk.Select("assignee", "Assignee", assignees, t.Assignee?.IdentityId ?? "")}
                   <div class="row end">{Desk.Refusal}<button class="button" type="submit"{why}>Assign</button></div>
                 </form>
@@ -350,7 +348,7 @@ internal static class ConsolePages
         var catList = cats.Count == 0 ? "<p class=\"meta\">No categories yet: people can open tickets once there is one.</p>"
             : "<ul class=\"plain-list\">" + string.Concat(cats.Select(x => $"""
                 <li><span>{H(x.Name)}</span> {(x.IsActive ? "<span class=\"badge ok\">Active</span>" : "<span class=\"badge muted\">Inactive</span>")}
-                {(x.IsActive ? $"<form class=\"inline\" data-api=\"POST /api/helpdesk/tenants/{H(key)}/staff/categories/{x.Id:D}/deactivate\" data-after=\"reload\"><button class=\"button small ghost\" type=\"submit\"{actWhy}>Deactivate</button>{Desk.Refusal}</form>" : "")}</li>
+                {(x.IsActive ? $"<form class=\"inline\" method=\"post\" data-api=\"POST /api/helpdesk/tenants/{H(key)}/staff/categories/{x.Id:D}/deactivate\" data-after=\"reload\"><button class=\"button small ghost\" type=\"submit\"{actWhy}>Deactivate</button>{Desk.Refusal}</form>" : "")}</li>
                 """)) + "</ul>";
 
         var staffPart = "";
@@ -364,7 +362,7 @@ internal static class ConsolePages
                 rows.Append($"""
                     <li><span>{H(m.DisplayName ?? (discord is null ? "Someone" : "Discord user " + discord.ProviderAccountId))}</span>
                     <span class="badge muted">{H(Desk.Cap(m.Role!))}</span>
-                    <form class="inline" data-api="DELETE /api/communities/{H(key)}/staff/{m.AccountId:D}" data-after="reload">
+                    <form class="inline" method="post" data-api="DELETE /api/communities/{H(key)}/staff/{m.AccountId:D}" data-after="reload">
                       <button class="button small ghost" type="submit">Remove</button>{Desk.Refusal}</form></li>
                     """);
             }
@@ -374,7 +372,7 @@ internal static class ConsolePages
             var discordForm = bot.Id is null
                 ? "<p class=\"meta\">Staff by Discord role come with the community's bot: once it's set up (HELPDESK_BOT_APPLICATION_ID), its server's Administrators and the support role you pick here are staff too.</p>"
                 : $"""
-                  <form class="fields" data-api="PUT /api/communities/{H(key)}/discord" data-after="reload">
+                  <form class="fields" method="post" data-api="PUT /api/communities/{H(key)}/discord" data-after="reload">
                     <label>Support role id<input name="supportRoleId" inputmode="numeric" pattern="[0-9]*" value="{roles?.SupportRoleId}"></label>
                     <label>Admin role id<input name="adminRoleId" inputmode="numeric" pattern="[0-9]*" value="{roles?.AdminRoleId}"></label>
                     <p class="meta">The server's Administrators and members with either role are staff here, as on Discord. Empty clears a role.</p>
@@ -384,7 +382,7 @@ internal static class ConsolePages
             staffPart = $"""
                 <div class="card"><h2>Staff</h2>
                   <ul class="plain-list">{rows}</ul>
-                  <form class="fields" data-api="POST /api/communities/{H(key)}/staff" data-after="reload">
+                  <form class="fields" method="post" data-api="POST /api/communities/{H(key)}/staff" data-after="reload">
                     <label>Discord user id<input name="discordUserId" required inputmode="numeric" pattern="[0-9]+" placeholder="Right-click them in Discord, Copy User ID"></label>
                     {Desk.Select("role", "Role", [("staff", "Staff: works tickets"), ("owner", "Owner: also runs this page")], "staff")}
                     <div class="row end">{Desk.Refusal}<button class="button" type="submit">Add</button></div>
@@ -398,14 +396,14 @@ internal static class ConsolePages
         return await DeskPageAsync(http, c, person, communities, capabilities, "Settings", $"""
             <div class="page-head"><h1>Settings</h1></div>
             <div class="grid-2">
-              <form class="card fields" data-api="PATCH /api/communities/{H(key)}" data-after="reload">
+              <form class="card fields" method="post" data-api="PATCH /api/communities/{H(key)}" data-after="reload">
                 <h2>Community</h2>
                 <label>Name<input name="name" required maxlength="100" value="{H(community?.Name)}"></label>
                 <p class="meta">Its desk: /c/{H(key)} · Discord server {community?.GuildId}</p>
                 <div class="row end">{Desk.Refusal}<button class="button primary" type="submit"{manageWhy}>Save</button></div>
               </form>
               <div class="card"><h2>Categories</h2>{catList}
-                <form data-api="POST /api/helpdesk/tenants/{H(key)}/staff/categories" data-after="reload" class="row">
+                <form method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/categories" data-after="reload" class="row">
                   <input name="name" required maxlength="100" aria-label="New category" placeholder="New category">
                   <button class="button" type="submit"{actWhy}>Add</button>{Desk.Refusal}
                 </form>
@@ -480,7 +478,7 @@ internal static class ConsolePages
         IReadOnlyList<DeskLink>? nav = null, ISupportObjectStore? bucket = null)
     {
         var actions = """
-            <form data-api="POST /api/auth/sign-out" data-after="/sign-in" class="inline"><button class="button small ghost" type="submit">Sign out</button></form>
+            <form method="post" data-api="POST /api/auth/sign-out" data-after="/sign-in" class="inline"><button class="button small ghost" type="submit">Sign out</button></form>
             """;
         var html = Desk.Layout(new DeskChrome(brand ?? "Agent Support", [new("/console", "Your desks"), .. nav ?? []], AboutPage.FooterHref(c), null, actions),
             title, main, "A community's help desk.");

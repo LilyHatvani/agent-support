@@ -54,7 +54,7 @@ public static class StandaloneSignIn
         {
             var token = settings.SetupToken;
             var instance = await accounts.InstanceAsync(http.RequestAborted);
-            var open = token is not null && !SameHash(instance.SetupUsedHash, StandaloneSettings.Hash(token));
+            var open = token is not null && !await accounts.SetupSpentAsync(StandaloneSettings.Hash(token), http.RequestAborted);
             return ApiResults.Ok(new SetupState(token is not null, open, instance.OwnerAccountId is not null, flow.EnabledProviders));
         });
         app.MapPost("/api/auth/setup", SetupAsync).RequireRateLimiting(AuthPolicy);
@@ -117,7 +117,7 @@ public static class StandaloneSignIn
         if (!StandaloneSettings.SameSecret(given, expected))
             return ApiResults.Error(StatusCodes.Status401Unauthorized, HostCodes.Unauthenticated, "That isn't the setup token (Support__SetupToken).");
         var hash = StandaloneSettings.Hash(expected);
-        if (SameHash((await accounts.InstanceAsync(http.RequestAborted)).SetupUsedHash, hash))
+        if (await accounts.SetupSpentAsync(hash, http.RequestAborted))
             return ApiResults.Error(StatusCodes.Status409Conflict, "setup_done",
                 "Setup is done: this instance has its owner. Sign in instead. Lost access? Set a new Support__SetupToken and run setup again.");
 
@@ -141,9 +141,6 @@ public static class StandaloneSignIn
     internal static SupportSession Current(HttpContext http) =>
         SupportSessions.Settled(http)
         ?? throw new InvalidOperationException("This route reads the session but the session filter didn't run for it.");
-
-    private static bool SameHash(byte[]? stored, byte[] hash) =>
-        stored is { Length: 32 } && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(stored, hash);
 
     private static string NotOffered(ProviderSignInFlow flow, string provider) => flow.EnabledProviders.Count == 0
         ? "No sign-in provider is configured on this server (Support__Auth__Discord__ClientId and __ClientSecret, or the same for Google)."
