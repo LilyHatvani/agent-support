@@ -46,23 +46,30 @@ public static class RequestAudience
         if (mine.Length == 0) return null;
         var myIds = mine.Select(f => f.Id).ToHashSet();
 
-        var askedMe = links.Where(l => l.TicketRequesterIdentityId == reporterIdentityId).ToArray();
-        var askedSomeoneElse = links.Count > 0 && askedMe.Length == 0;
-        // The ticket to answer in, while the request still waits on them: once staff move it on, the question is history.
-        var openAsk = request.Status != RequestVocabulary.NeedsInfo ? null
-            : askedMe.Where(l => l.TicketStatus is not ("closed" or "resolved")).OrderByDescending(l => l.CreatedAt).FirstOrDefault();
+        // A question is live while its ticket waits on the reporter's answer. "We need more from you" is for a reporter whose
+        // question is live, or for everyone when nobody was asked by ticket (the status note is the question); anyone else
+        // (asked earlier and answered, or never asked while someone else was) reads the neutral label.
+        var liveMine = links.Where(l => l.TicketRequesterIdentityId == reporterIdentityId && l.TicketStatus == "waiting" && !l.Answered).ToArray();
+        var notWaitingOnMe = links.Count > 0 && liveMine.Length == 0;
+        // The ticket to answer in, while the request still waits on them: once they answered or staff moved it on, it is history.
+        var openAsk = request.Status != RequestVocabulary.NeedsInfo ? null : liveMine.OrderByDescending(l => l.CreatedAt).FirstOrDefault();
 
         // A reporter reads the request's own history from when a filing of theirs arrived on it (filed here, or merged in):
         // what staff told its reporters before that was said to other people.
-        var arrived = mine.Select(f => events.Where(e => e.FilingIds?.Contains(f.Id) == true && e.Kind is "filed" or "merged_in" or "unmerged")
-                .Select(e => e.Id).DefaultIfEmpty(long.MaxValue).Max())
-            .Min();
+        var arrivals = mine.Select(f => events.Where(e => e.FilingIds?.Contains(f.Id) == true && e.Kind is "filed" or "merged_in" or "unmerged")
+                .OrderBy(e => e.Id).LastOrDefault())
+            .ToArray();
+        var arrived = arrivals.Select(e => e?.Id ?? long.MaxValue).Min();
+        var arrivedAt = arrivals.Select(e => e?.CreatedAt ?? DateTimeOffset.MaxValue).Min();
+        // The outcome staff wrote is the request's current word to its reporters, but not one written before they arrived
+        // (a declined request a report was merged into later): it was said to other people.
+        var resolution = request.StatusChangedAt >= arrivedAt ? request.ResolutionNote : null;
 
         var timeline = new List<ReporterTimelineItem>();
         foreach (var e in events)
         {
             if (e.FilingIds is { } concerns ? !concerns.Any(myIds.Contains) : e.Id < arrived) continue;
-            var label = e.ToStatus is { } to ? RequestVocabulary.ReporterLabel(to, request.KindForm, askedSomeoneElse) : null;
+            var label = e.ToStatus is { } to ? RequestVocabulary.ReporterLabel(to, request.KindForm, notWaitingOnMe) : null;
             timeline.Add(e.Kind switch
             {
                 "filed" => new ReporterTimelineItem("filed", RequestVocabulary.ReporterLabel(RequestVocabulary.New, request.KindForm), null, null, e.CreatedAt),
@@ -79,8 +86,8 @@ public static class RequestAudience
             request.KindLabel,
             request.KindForm,
             request.Status,
-            RequestVocabulary.ReporterLabel(request.Status, request.KindForm, askedSomeoneElse),
-            request.ResolutionNote,
+            RequestVocabulary.ReporterLabel(request.Status, request.KindForm, notWaitingOnMe),
+            resolution,
             request.ShippedRef,
             openAsk?.TicketNumber,
             mine.Select(f => new ReporterFilingView(f.Id, f.OriginNumber, f.Title, f.Summary, f.Bug, f.RedactedAt is not null, f.FiledAt,

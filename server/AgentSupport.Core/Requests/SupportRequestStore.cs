@@ -105,7 +105,8 @@ public sealed record RequestEventRecord
         {
             "merged_into" or "merged_in" or "shipped" => true,
             "status" => FromStatus is not null && FromStatus != ToStatus && !DetailJson.Contains("\"unshipped\"", StringComparison.Ordinal),
-            "fields" => DetailJson.Contains("\"after\"", StringComparison.Ordinal),
+            "fields" => DetailJson.Contains("\"after\"", StringComparison.Ordinal)
+                        && !DetailJson.Contains("[removed - account removed]", StringComparison.Ordinal),
             _ => false,
         };
 }
@@ -318,10 +319,12 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
                 SELECT * FROM (
                     SELECT DISTINCT ON (r.request_id)
                            r.number, r.kind, r.kind_label, r.kind_form, r.status, f.title AS my_title, f.filed_at, r.updated_at,
-                           -- A question went to another reporter and none to this one: their label is the neutral one.
+                           -- Someone was asked by ticket and no question to this reporter still waits on them: the neutral
+                           -- label (RequestAudience's rule).
                            (EXISTS (SELECT 1 FROM support.vw_support_request_links l WHERE l.request_id = r.request_id)
                             AND NOT EXISTS (SELECT 1 FROM support.vw_support_request_links l
-                                            WHERE l.request_id = r.request_id AND l.ticket_requester_identity_id = @reporterIdentityId))
+                                            WHERE l.request_id = r.request_id AND l.ticket_requester_identity_id = @reporterIdentityId
+                                              AND l.ticket_status = 'waiting' AND NOT l.answered))
                                AS asked_someone_else
                     FROM support.vw_support_request_filings f
                     JOIN support.vw_support_requests r ON r.request_id = f.request_id

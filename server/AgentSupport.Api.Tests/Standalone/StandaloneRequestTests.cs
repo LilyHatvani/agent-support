@@ -118,7 +118,8 @@ public sealed class StandaloneRequestTests : IClassFixture<SupportDatabaseFixtur
         Assert.Equal((number, "Save does nothing"), (aliceList[0].GetProperty("number").GetInt64(), aliceList[0].GetProperty("title").GetString()));
         Assert.Equal((number, "Bob cannot save", "Being looked at"),
             (bobList[0].GetProperty("number").GetInt64(), bobList[0].GetProperty("title").GetString(), bobList[0].GetProperty("statusLabel").GetString()));
-        Assert.Equal("We need more from you", aliceList[0].GetProperty("statusLabel").GetString());
+        // Alice answered her question: nothing waits on her any more.
+        Assert.Equal("Being looked at", aliceList[0].GetProperty("statusLabel").GetString());
 
         // Bob reads only his words and his file, never Alice's, the staff note or the note staff wrote before he arrived;
         // his old number reaches the request his report lives on now.
@@ -135,6 +136,8 @@ public sealed class StandaloneRequestTests : IClassFixture<SupportDatabaseFixtur
         Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"{api}/me/requests/{number}/files/{aliceFile.GetProperty("id").GetString()}/download")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await bob.GetAsync($"{api}/me/requests/{number}/files/{bobFile}/download")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await _owner.GetAsync($"{api}/staff/requests/{number}/files/{bobFile}/download")).StatusCode);
+        // A file is read through the request it is on, never through another number.
+        Assert.Equal(HttpStatusCode.NotFound, (await _owner.GetAsync($"{api}/staff/requests/{bobNumber}/files/{bobFile}/download")).StatusCode);
 
         // Shipped: both reporters read it.
         await Ok(_owner.PostAsJsonAsync($"{api}/staff/requests/{number}/ship", new { @ref = "v2.4.0", note = "Fixed in 2.4." }));

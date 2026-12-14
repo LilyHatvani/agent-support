@@ -320,8 +320,50 @@ SELECT support.support_ensure('ux_support_request_events_reverts',
     'CREATE UNIQUE INDEX ux_support_request_events_reverts ON support.support_request_events (reverts_event_id) '
     || 'WHERE reverts_event_id IS NOT NULL');
 
+-- Erasure's rewrite of a fields event's detail: the same keys, each value the same or the erasure text (an erased
+-- person's words a title or an area carried), and nothing else of the detail changed.
+CREATE OR REPLACE FUNCTION support.support_request_detail_redaction(p_old JSONB, p_new JSONB)
+RETURNS BOOLEAN
+LANGUAGE sql
+IMMUTABLE
+SET search_path = support, pg_temp
+AS $$
+    SELECT (p_old - 'before' - 'after') = (p_new - 'before' - 'after')
+       AND jsonb_typeof(COALESCE(p_old -> 'before', '{}'::jsonb)) = 'object' AND jsonb_typeof(COALESCE(p_new -> 'before', '{}'::jsonb)) = 'object'
+       AND jsonb_typeof(COALESCE(p_old -> 'after', '{}'::jsonb)) = 'object' AND jsonb_typeof(COALESCE(p_new -> 'after', '{}'::jsonb)) = 'object'
+       AND NOT EXISTS (
+           SELECT 1
+           FROM (VALUES ('before'), ('after')) side(name)
+           CROSS JOIN LATERAL (
+               SELECT k FROM jsonb_object_keys(COALESCE(p_old -> side.name, '{}'::jsonb)) k
+               UNION
+               SELECT k FROM jsonb_object_keys(COALESCE(p_new -> side.name, '{}'::jsonb)) k) keys
+           WHERE NOT (COALESCE(p_old -> side.name, '{}'::jsonb) ? keys.k AND COALESCE(p_new -> side.name, '{}'::jsonb) ? keys.k)
+              OR ((p_new -> side.name -> keys.k) IS DISTINCT FROM (p_old -> side.name -> keys.k)
+                  AND (p_new -> side.name -> keys.k) IS DISTINCT FROM to_jsonb('[removed - account removed]'::text)));
+$$;
+
+-- The same rewrite, made: every string value under before / after that is one of p_words becomes the erasure text.
+CREATE OR REPLACE FUNCTION support.support_request_detail_scrub(p_detail JSONB, p_words TEXT[])
+RETURNS JSONB
+LANGUAGE sql
+IMMUTABLE
+SET search_path = support, pg_temp
+AS $$
+    SELECT p_detail
+        || CASE WHEN jsonb_typeof(p_detail -> 'before') = 'object' THEN jsonb_build_object('before', COALESCE((
+               SELECT jsonb_object_agg(e.key, CASE WHEN jsonb_typeof(e.value) = 'string' AND (e.value #>> '{}') = ANY (p_words)
+                                                   THEN to_jsonb('[removed - account removed]'::text) ELSE e.value END)
+               FROM jsonb_each(p_detail -> 'before') e), '{}'::jsonb)) ELSE '{}'::jsonb END
+        || CASE WHEN jsonb_typeof(p_detail -> 'after') = 'object' THEN jsonb_build_object('after', COALESCE((
+               SELECT jsonb_object_agg(e.key, CASE WHEN jsonb_typeof(e.value) = 'string' AND (e.value #>> '{}') = ANY (p_words)
+                                                   THEN to_jsonb('[removed - account removed]'::text) ELSE e.value END)
+               FROM jsonb_each(p_detail -> 'after') e), '{}'::jsonb)) ELSE '{}'::jsonb END;
+$$;
+
 -- The append-only guard, the ticket events' rule: an UPDATE only when nothing but the notes change, each to NULL or the
--- erasure text (an erased person's note); never a DELETE, never a TRUNCATE.
+-- erasure text (an erased person's note), or a fields event's detail loses an erased person's words to the erasure text
+-- (support_request_detail_redaction); never a DELETE, never a TRUNCATE.
 CREATE OR REPLACE FUNCTION support.tg_support_request_events_append_only()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -330,17 +372,18 @@ AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF (NEW.id, NEW.tenant_id, NEW.request_id, NEW.kind, NEW.actor_identity_id, NEW.via_caller, NEW.from_status,
-            NEW.to_status, NEW.ref, NEW.filing_id, NEW.detail, NEW.reverts_event_id, NEW.created_at)
+            NEW.to_status, NEW.ref, NEW.filing_id, NEW.reverts_event_id, NEW.created_at)
            IS NOT DISTINCT FROM
            (OLD.id, OLD.tenant_id, OLD.request_id, OLD.kind, OLD.actor_identity_id, OLD.via_caller, OLD.from_status,
-            OLD.to_status, OLD.ref, OLD.filing_id, OLD.detail, OLD.reverts_event_id, OLD.created_at)
+            OLD.to_status, OLD.ref, OLD.filing_id, OLD.reverts_event_id, OLD.created_at)
+           AND (NEW.detail = OLD.detail OR (OLD.kind = 'fields' AND support_request_detail_redaction(OLD.detail, NEW.detail)))
            AND (NEW.note IS NULL OR NEW.note = '[note deleted - account removed]' OR NEW.note IS NOT DISTINCT FROM OLD.note)
            AND (NEW.staff_note IS NULL OR NEW.staff_note = '[note deleted - account removed]' OR NEW.staff_note IS NOT DISTINCT FROM OLD.staff_note) THEN
             RETURN NEW;
         END IF;
     END IF;
     RAISE EXCEPTION USING ERRCODE = 'SU500', MESSAGE = 'events_append_only',
-        DETAIL = 'support_request_events rows are never changed or deleted, except erasure redacting a note.';
+        DETAIL = 'support_request_events rows are never changed or deleted, except erasure redacting a note or an erased person''s words.';
 END;
 $$;
 
@@ -1093,6 +1136,10 @@ BEGIN
     IF EXISTS (SELECT 1 FROM support_request_events e WHERE e.reverts_event_id = v_e.id) THEN
         PERFORM support_refuse(409, 'already_reverted');
     END IF;
+    -- A change that remembers an erased person's words can't put them back.
+    IF v_e.kind = 'fields' AND v_e.detail::text LIKE '%[removed - account removed]%' THEN
+        PERFORM support_refuse(422, 'not_revertible', 'It would put back words of an account that was erased.');
+    END IF;
 
     IF v_e.kind = 'merged_into' THEN
         -- Both rows locked, lower id first, as the merge locks them.
@@ -1238,7 +1285,8 @@ COMMENT ON FUNCTION support.fn_support_upsert_request_kind(UUID, TEXT, TEXT, TEX
 -- ----------------------------------------------------------------------------
 
 -- The request half of an erasure job, run in the same transaction just before fn_support_run_erasure (SupportJobStore):
--- the person's filings lose their words (and a request titled with them its title), their files' rows go and the
+-- the person's filings lose their words (and a request titled with them its title, its area, and a staff change's
+-- record of them), their files' rows go and the
 -- objects become the job's pending object targets (fn_support_run_erasure keeps them and the service deletes them),
 -- their event notes become the erasure text, and they stop being an assignee. "The person" is the job's subject and
 -- every identity merged into them, as for tickets. Re-runnable; a job that isn't pending is left alone. Returns how many
@@ -1254,6 +1302,8 @@ DECLARE
     v_job    support_jobs;
     v_iids   UUID[];
     v_keys   TEXT[];
+    v_words  TEXT[];
+    v_requests UUID[];
     v_n      INTEGER;
 BEGIN
     SELECT * INTO v_job FROM support_jobs j WHERE j.id = p_job_id AND j.tenant_id = v_t.id FOR UPDATE;
@@ -1270,12 +1320,25 @@ BEGIN
                                                             WHERE i.merged_into = v_job.subject_identity_id), '{}');
     PERFORM 1 FROM support_identities i WHERE i.id = ANY (v_iids) ORDER BY i.id FOR NO KEY UPDATE;
 
-    -- A request still titled with the words of a filing of theirs takes a plain title.
-    UPDATE support_requests r SET title = 'Request #' || r.number, updated_at = NOW()
-    WHERE r.tenant_id = v_t.id
-      AND EXISTS (SELECT 1 FROM support_request_filings f
-                  WHERE f.tenant_id = v_t.id AND f.origin_request_id = r.id AND f.reporter_identity_id = ANY (v_iids)
-                    AND f.redacted_at IS NULL AND f.title = r.title);
+    -- Their words a request took on (its working title, its area: copied from a filing) and a staff change remembers
+    -- (a fields event's before and after, which an Undo would put back): read before the filings lose them.
+    SELECT COALESCE(array_agg(DISTINCT w) FILTER (WHERE w IS NOT NULL), '{}'), COALESCE(array_agg(DISTINCT f.request_id), '{}')
+           || COALESCE(array_agg(DISTINCT f.origin_request_id), '{}')
+    INTO v_words, v_requests
+    FROM support_request_filings f
+    CROSS JOIN LATERAL (VALUES (f.title), (f.affected_area)) words(w)
+    WHERE f.tenant_id = v_t.id AND f.reporter_identity_id = ANY (v_iids) AND f.redacted_at IS NULL;
+
+    UPDATE support_requests r
+    SET title = CASE WHEN r.title = ANY (v_words) THEN 'Request #' || r.number ELSE r.title END,
+        area = CASE WHEN r.area = ANY (v_words) THEN NULL ELSE r.area END,
+        updated_at = NOW()
+    WHERE r.tenant_id = v_t.id AND r.id = ANY (v_requests) AND (r.title = ANY (v_words) OR r.area = ANY (v_words));
+
+    UPDATE support_request_events e
+    SET detail = support_request_detail_scrub(e.detail, v_words)
+    WHERE e.tenant_id = v_t.id AND e.kind = 'fields' AND e.request_id = ANY (v_requests)
+      AND e.detail IS DISTINCT FROM support_request_detail_scrub(e.detail, v_words);
 
     UPDATE support_request_filings f
     SET title = '[Removed]', summary = NULL, affected_area = NULL, expected_result = NULL, actual_result = NULL, steps = NULL,

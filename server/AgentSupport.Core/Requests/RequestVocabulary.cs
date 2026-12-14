@@ -55,8 +55,9 @@ public static class RequestVocabulary
 
     /// <summary>
     /// What a reporter reads for a status. <see cref="Done"/> reads Fixed for a bug form, Shipped otherwise.
-    /// <see cref="NeedsInfo"/> reads "We need more from you" for the reporter who was asked (or for everyone when nobody
-    /// was asked by ticket), and the neutral "Being looked at" for a co-reporter when the question went to someone else.
+    /// <see cref="NeedsInfo"/> reads "We need more from you" for a reporter whose question still waits on them (or for
+    /// everyone when nobody was asked by ticket), and the neutral "Being looked at" for anyone else
+    /// (<paramref name="askedSomeoneElse"/>: asked earlier and answered, or the question went to another reporter).
     /// </summary>
     public static string ReporterLabel(string status, string form, bool askedSomeoneElse = false) => status switch
     {

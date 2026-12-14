@@ -409,6 +409,19 @@ public sealed class SupportRequestTests(SupportDatabaseFixture db) : IClassFixtu
         Assert.Equal(404, merge.Status);
         Assert.Null(await Requests.GetAsync(mine.Tenant, 99, Ct));
         Assert.Equal("new", (await Requests.GetAsync(theirs.Tenant, their.Number, Ct))!.Status);
+        // Ids of theirs named in my tenant: an event to revert, a filing to ask, an upload to file with.
+        var theirEvent = (await Requests.EventsAsync(theirs.Tenant, their.RequestId, Ct)).First().Id;
+        Assert.Equal((404, "event_not_found"), await RefusedAsync(() => Requests.RevertAsync(mine.Tenant, own.Number, theirEvent, mine.Staff, null, Ct))
+            is var ev ? (ev.Status, ev.DatabaseCode) : default);
+        Assert.Equal((404, "filing_not_found"), await RefusedAsync(() =>
+            Requests.AskReporterAsync(mine.Tenant, own.Number, mine.Staff, "?", "x-ask", their.FilingId, null, null, Ct)) is var fi ? (fi.Status, fi.DatabaseCode) : default);
+        var theirReporter = await db.IdentityAsync(theirs.Tenant, theirs.Issuer);
+        var theirUpload = (Guid)(await db.RuntimeRowAsync("SELECT * FROM support.fn_support_mint_upload(@t, @u, 'requester', 'x.txt', 'text/plain', 10)",
+            ("t", theirs.Tenant), ("u", theirReporter)))!["upload_id"]!;
+        var filingId = Guid.NewGuid();
+        Assert.Equal((404, "upload_not_found"), await RefusedAsync(() => FileAsync(mine, filingId: filingId,
+            files: [new SealedUpload(theirUpload, $"t/{mine.Tenant:D}/f/{filingId:D}/abcdefghijklmnopqrstuv", 10, new string('a', 64))]))
+            is var up ? (up.Status, up.DatabaseCode) : default);
         // A reporter of mine reaches nothing of theirs through the reporter reads either.
         Assert.Empty(await Requests.ReporterEventsAsync(mine.Tenant, their.RequestId, [their.FilingId], Ct));
         Assert.Empty(await Requests.FilingsAsync(mine.Tenant, their.RequestId, Ct));
@@ -455,5 +468,85 @@ public sealed class SupportRequestTests(SupportDatabaseFixture db) : IClassFixtu
         Assert.Equal("Someone else's words", filings.Single(f => f.ReporterIdentityId == stays).Title);
         // The request no longer carries their words as its title.
         Assert.Equal($"Request #{theirs.Number}", (await Requests.GetAsync(desk.Tenant, theirs.Number, Ct))!.Title);
+    }
+
+    [Fact]
+    public async Task Erasure_also_takes_the_area_their_filing_gave_and_a_staff_changes_record_of_their_words_which_no_undo_puts_back()
+    {
+        var desk = await DeskAsync();
+        var subject = $"gone-{SupportDatabaseFixture.Unique()}";
+        var gone = await db.IdentityAsync(desk.Tenant, desk.Issuer, subject, "Gone");
+        var (renamed, _) = await FileAsync(desk, title: "Alice secret title", reporter: gone,
+            bug: new RequestBugFields(AffectedArea: "Alice private area words"));
+        var (kept, _) = await FileAsync(desk, title: "Untouched words", reporter: gone, bug: new RequestBugFields(AffectedArea: "Home address 12 Elm St"));
+        await Requests.UpdateAsync(desk.Tenant, renamed.Number, desk.Staff, "Crash on save", null, "Editor", null, false, null, null, Ct);
+
+        var job = await db.RuntimeScalarAsync<Guid>("SELECT job_id FROM support.fn_support_request_erasure(@t, @s)", ("t", desk.Tenant), ("s", subject));
+        await new SupportJobStore(db.Runtime).RunErasureAsync(desk.Tenant, job, Ct);
+
+        // The area a filing gave the request goes with the filing's words.
+        var keptAfter = await Requests.GetAsync(desk.Tenant, kept.Number, Ct);
+        Assert.Equal(($"Request #{kept.Number}", (string?)null), (keptAfter!.Title, keptAfter.Area));
+        // Staff's own words stay; the record of the change no longer carries theirs, and its Undo is refused.
+        var renamedAfter = await Requests.GetAsync(desk.Tenant, renamed.Number, Ct);
+        Assert.Equal(("Crash on save", "Editor"), (renamedAfter!.Title, renamedAfter.Area));
+        var change = (await Requests.EventsAsync(desk.Tenant, renamed.RequestId, Ct)).Single(e => e.Kind == "fields");
+        Assert.DoesNotContain("Alice secret title", change.DetailJson);
+        Assert.DoesNotContain("Alice private area words", change.DetailJson);
+        Assert.False(change.IsRevertible);
+        var undo = await RefusedAsync(() => Requests.RevertAsync(desk.Tenant, renamed.Number, change.Id, desk.Staff, null, Ct));
+        Assert.Equal((422, "not_revertible"), (undo.Status, undo.Code));
+        Assert.Equal("Crash on save", (await Requests.GetAsync(desk.Tenant, renamed.Number, Ct))!.Title);
+        // Nothing but that redaction may change an event's detail.
+        var tamper = await SupportDatabaseFixture.RefusedAsync(() => db.ExecuteAsync(
+            "UPDATE support.support_request_events SET detail = jsonb_set(detail, '{before,title}', '\"other words\"') WHERE id = @id", ("id", change.Id)));
+        Assert.Equal("SU500", tamper.SqlState);
+    }
+
+    private async Task<ReporterRequestView> ViewAsync(Desk desk, long number, Guid who)
+    {
+        var request = (await Requests.GetAsync(desk.Tenant, number, Ct))!;
+        var filings = await Requests.FilingsAsync(desk.Tenant, request.Id, Ct);
+        var ids = filings.Where(f => f.ReporterIdentityId == who).Select(f => f.Id).ToArray();
+        return RequestAudience.ForReporter(who, request, filings, await Requests.FilesAsync(desk.Tenant, ids, Ct),
+            await Requests.ReporterEventsAsync(desk.Tenant, request.Id, ids, Ct), await Requests.LinksAsync(desk.Tenant, request.Id, Ct))!;
+    }
+
+    [Fact]
+    public async Task A_question_prompts_only_while_it_waits_and_a_later_one_to_another_reporter_prompts_only_them()
+    {
+        var desk = await DeskAsync();
+        var (keep, alice) = await FileAsync(desk, title: "Alice's");
+        var (dup, bob) = await FileAsync(desk, title: "Bob's");
+        await Requests.MergeAsync(desk.Tenant, dup.Number, keep.Number, desk.Staff, null, null, null, Ct);
+
+        var toAlice = await Requests.AskReporterAsync(desk.Tenant, keep.Number, desk.Staff, "Alice?", "ask-a", null, null, null, Ct);
+        Assert.Equal(("We need more from you", (long?)toAlice.TicketNumber), (await ViewAsync(desk, keep.Number, alice)) is var v1 ? (v1.StatusLabel, v1.AskTicketNumber) : default);
+        await db.MessageAsync(desk.Tenant, toAlice.TicketNumber, alice, "requester", content: "Here you go.");
+        // Answered: nothing waits on her.
+        Assert.Equal(("Being looked at", (long?)null), (await ViewAsync(desk, keep.Number, alice)) is var v2 ? (v2.StatusLabel, v2.AskTicketNumber) : default);
+
+        var bobsFiling = (await Requests.FilingsAsync(desk.Tenant, keep.RequestId, Ct)).Single(f => f.ReporterIdentityId == bob).Id;
+        var toBob = await Requests.AskReporterAsync(desk.Tenant, keep.Number, desk.Staff, "Bob?", "ask-b", bobsFiling, null, null, Ct);
+        Assert.Equal(bob, toBob.ReporterIdentityId);
+        Assert.Equal(("Being looked at", (long?)null), (await ViewAsync(desk, keep.Number, alice)) is var v3 ? (v3.StatusLabel, v3.AskTicketNumber) : default);
+        Assert.Equal(("We need more from you", (long?)toBob.TicketNumber), (await ViewAsync(desk, keep.Number, bob)) is var v4 ? (v4.StatusLabel, v4.AskTicketNumber) : default);
+        Assert.Equal(new[] { "Being looked at" }, (await Requests.ReporterListAsync(desk.Tenant, alice, 10, Ct)).Select(r => r.StatusLabel));
+        Assert.Equal(new[] { "We need more from you" }, (await Requests.ReporterListAsync(desk.Tenant, bob, 10, Ct)).Select(r => r.StatusLabel));
+    }
+
+    [Fact]
+    public async Task An_outcome_written_before_a_reporter_was_merged_in_is_not_theirs_to_read_until_the_status_moves()
+    {
+        var desk = await DeskAsync();
+        var (keep, alice) = await FileAsync(desk, title: "Alice's");
+        var (dup, bob) = await FileAsync(desk, title: "Bob's");
+        await Requests.SetStatusAsync(desk.Tenant, keep.Number, desk.Staff, "declined", null, null, "Not for now: Alice's case is special.", null, Ct);
+        await Requests.MergeAsync(desk.Tenant, dup.Number, keep.Number, desk.Staff, null, null, null, Ct);
+
+        Assert.Equal("Not for now: Alice's case is special.", (await ViewAsync(desk, keep.Number, alice)).ResolutionNote);
+        Assert.Null((await ViewAsync(desk, keep.Number, bob)).ResolutionNote);
+        await Requests.SetStatusAsync(desk.Tenant, keep.Number, desk.Staff, "planned", null, null, "Planned for spring.", null, Ct);
+        Assert.Equal("Planned for spring.", (await ViewAsync(desk, keep.Number, bob)).ResolutionNote);
     }
 }
