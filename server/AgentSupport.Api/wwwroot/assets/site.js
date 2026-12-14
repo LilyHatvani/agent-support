@@ -90,5 +90,113 @@
         });
       });
     });
+
+    // The console: a form marked data-api="METHOD /path" is sent to the JSON API as this signed-in person, with the CSRF
+    // header every cookie write needs. The server decides; its refusal is shown beside the button and what was written
+    // stays. Files go straight to the bucket first (data-upload: the route that mints each one's upload).
+    document.querySelectorAll("form[data-api]").forEach(function (form) {
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var spec = form.getAttribute("data-api").split(" ");
+        var method = spec[0], url = spec[1];
+        var out = form.querySelector("[data-refusal]");
+        var buttons = form.querySelectorAll("button[type=submit]");
+        function say(text, href, label) {
+          if (!out) return;
+          out.textContent = text;
+          if (href) {
+            var a = document.createElement("a");
+            a.href = href;
+            a.textContent = label;
+            out.appendChild(document.createTextNode(" "));
+            out.appendChild(a);
+          }
+        }
+        function busy(on) { buttons.forEach(function (b) { if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy"); b.disabled = on || b.hasAttribute("title"); }); }
+        say("");
+        busy(true);
+
+        var body = {};
+        var changedOnly = form.hasAttribute("data-changed-only");
+        Array.prototype.forEach.call(form.elements, function (el) {
+          if (!el.name || el.type === "file" || el.type === "submit" || el.disabled) return;
+          if (el.type === "checkbox") { if (el.checked) body[el.name] = el.value === "true" ? true : el.value; return; }
+          if (changedOnly) {
+            var unchanged = el.tagName === "SELECT"
+              ? Array.prototype.every.call(el.options, function (o) { return o.selected === o.defaultSelected; })
+              : el.value === el.defaultValue;
+            if (unchanged) return;
+          }
+          body[el.name] = el.name === "assignee" && el.value === "" ? null : el.value;
+        });
+        if (event.submitter && event.submitter.name) body[event.submitter.name] = event.submitter.value;
+        var idField = form.getAttribute("data-client-id");
+        if (idField) {
+          // Kept on the form: a retry of the same press is the same request, so the server makes it once.
+          if (!form.dataset.clientId) form.dataset.clientId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
+          body[idField] = form.dataset.clientId;
+        }
+
+        function send(path, verb, payload) {
+          var init = { method: verb, credentials: "same-origin", headers: { Accept: "application/json", "X-Support-Request": "1" } };
+          if (verb !== "GET" && verb !== "DELETE") { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(payload || {}); }
+          return fetch(path, init).then(function (response) {
+            return response.text().then(function (text) {
+              var json = null;
+              try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
+              return { ok: response.ok, status: response.status, json: json };
+            });
+          });
+        }
+        function refusal(r) {
+          var j = r.json || {};
+          if (r.status === 401) return say("You're signed out.", "/sign-in?returnTo=" + encodeURIComponent(location.pathname), "Sign in again.");
+          if (r.status >= 500 || r.status === 0) return say("Couldn't reach the server. Try again in a moment.");
+          say(j.message || j.detail || ({
+            csrf: "This page is out of date. Reload it and try again.",
+            not_found: "That isn't there any more, or isn't yours.",
+            missing_capability: "You can read tickets here but not change them.",
+            rate_limited: "Too many changes at once. Wait a moment and try again.",
+            upload_expired: "A file's upload ran out. Attach it again.",
+            storage_unavailable: "Files can't be stored right now. Send it without the file, or try again later.",
+          })[j.code] || ("The server refused it (" + (j.code || r.status) + ")."));
+        }
+
+        var files = [];
+        form.querySelectorAll("input[type=file][data-upload]").forEach(function (input) {
+          Array.prototype.forEach.call(input.files || [], function (f) { files.push({ file: f, mint: input.getAttribute("data-upload"), ticket: input.getAttribute("data-upload-ticket") }); });
+        });
+        var uploads = files.reduce(function (chain, item) {
+          return chain.then(function (ids) {
+            var ask = { fileName: item.file.name, contentType: item.file.type || "application/octet-stream", sizeBytes: item.file.size };
+            if (item.ticket) ask.ticketNumber = Number(item.ticket);
+            return send(item.mint, "POST", ask).then(function (r) {
+              if (!r.ok) throw r;
+              var data = new FormData();
+              Object.keys(r.json.post.fields).forEach(function (k) { data.append(k, r.json.post.fields[k]); });
+              data.append("file", item.file);
+              return fetch(r.json.post.url, { method: "POST", body: data }).then(function (put) {
+                if (!put.ok) throw { status: put.status, json: { message: "The file storage refused " + item.file.name + "." } };
+                return ids.concat([r.json.uploadId]);
+              });
+            });
+          });
+        }, Promise.resolve([]));
+
+        uploads.then(function (ids) {
+          if (ids.length) body.uploadIds = ids;
+          return send(url, method, body);
+        }).then(function (r) {
+          if (!r.ok) { refusal(r); return; }
+          var after = form.getAttribute("data-after");
+          var navigate = form.getAttribute("data-navigate");
+          if (navigate && r.json && r.json[navigate]) { location.assign(r.json[navigate]); return; }
+          if (!after || after === "reload") { location.reload(); return; }
+          location.assign(after.replace(/:([a-zA-Z]+)/g, function (_, k) { return r.json && r.json[k] != null ? encodeURIComponent(r.json[k]) : _; }));
+        }, function (r) {
+          if (r && typeof r.status === "number") refusal(r); else say("Couldn't reach the server. Try again in a moment.");
+        }).then(function () { busy(false); });
+      });
+    });
   });
 })();

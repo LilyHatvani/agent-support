@@ -53,22 +53,36 @@ internal static class Html
         "<span aria-hidden=\"true\">◐</span><span class=\"label\"> Theme</span></button>";
 
     /// <summary>Writes a page with the headers every one of the service's pages carries.</summary>
-    public static IResult Result(string html, int status = StatusCodes.Status200OK) => new HtmlResult(html, status);
+    public static IResult Result(string html, int status = StatusCodes.Status200OK) => new HtmlResult(html, status, ContentSecurityPolicy);
 
-    public static void ApplyHeaders(HttpResponse response)
+    /// <summary>A page under <paramref name="policy"/> instead of the default (the console's, which may also post to the bucket).</summary>
+    public static IResult Result(string html, int status, string policy) => new HtmlResult(html, status, policy);
+
+    /// <summary>
+    /// The default policy, letting the page also send to <paramref name="origin"/> (fetch and form posts): the console's
+    /// browser upload goes straight to the attachment bucket. Null keeps the default.
+    /// </summary>
+    public static string PolicyAllowing(string? origin) => origin is null
+        ? ContentSecurityPolicy
+        : ContentSecurityPolicy.Replace("connect-src 'self';", $"connect-src 'self' {origin};", StringComparison.Ordinal)
+            .Replace("form-action 'self';", $"form-action 'self' {origin};", StringComparison.Ordinal);
+
+    public static void ApplyHeaders(HttpResponse response) => ApplyHeaders(response, ContentSecurityPolicy);
+
+    public static void ApplyHeaders(HttpResponse response, string policy)
     {
-        response.Headers.ContentSecurityPolicy = ContentSecurityPolicy;
+        response.Headers.ContentSecurityPolicy = policy;
         response.Headers.XContentTypeOptions = "nosniff";
         response.Headers["Referrer-Policy"] = "no-referrer";
     }
 
-    private sealed class HtmlResult(string html, int status) : IResult
+    private sealed class HtmlResult(string html, int status, string policy) : IResult
     {
         public Task ExecuteAsync(HttpContext context)
         {
             context.Response.StatusCode = status;
             context.Response.ContentType = "text/html; charset=utf-8";
-            ApplyHeaders(context.Response);
+            ApplyHeaders(context.Response, policy);
             return context.Response.WriteAsync(html, context.RequestAborted);
         }
     }

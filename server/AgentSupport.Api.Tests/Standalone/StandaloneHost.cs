@@ -57,6 +57,8 @@ public sealed class StandaloneHost(SupportDatabaseFixture database, bool withBuc
         builder.UseSetting(AgentSupport.Api.Auth.SupportTokenSettings.JwksUrlVariable, "https://account.test/jwks");
         builder.UseSetting(BotApplicationSetting.Variable, BotApplication.ToString(System.Globalization.CultureInfo.InvariantCulture));
         builder.UseSetting("Support:PublicUrl", PublicUrl);
+        // The bucket's address (the in-memory bucket stands in for it): the console's pages let the browser post there.
+        builder.UseSetting(S3SupportObjectStore.EndpointVariable, "https://bucket.test");
         builder.UseSetting("Support:Auth:Discord:ClientId", "client-id");
         builder.UseSetting("Support:Auth:Discord:ClientSecret", "client-secret");
         builder.UseSetting("Support:Auth:Discord:AuthorizeEndpoint", ProviderBase + "/oauth2/authorize");

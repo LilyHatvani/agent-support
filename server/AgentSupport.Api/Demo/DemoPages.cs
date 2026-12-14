@@ -1,5 +1,6 @@
 using System.Text;
 using AgentSupport.About;
+using AgentSupport.Web;
 using static AgentSupport.Web.Html;
 
 namespace AgentSupport.Demo;
@@ -63,23 +64,15 @@ internal static class DemoPages
 
     private static string Inbox(IConfiguration c)
     {
-        var rows = new StringBuilder();
-        foreach (var t in S.Tickets.OrderBy(t => t.UpdatedHoursAgo))
-        {
-            rows.Append($"""
-                <li><a class="ticket-row" href="/demo/inbox/{t.Number}">
-                  <span class="num">#{t.Number}</span>
-                  <span class="subject">{H(t.Subject)}</span>
-                  <span class="meta">{H(S.Person(t.RequesterId).Name)} · {H(S.Category(t.CategorySlug).Name)} · {Source(t)}</span>
-                  <span class="badges">{StatusBadge(t)}{PriorityBadge(t)}</span>
-                  <span class="meta right">{(t.AssigneeId is { } a ? H(S.Person(a).Name) : "Unassigned")} · {Ago(t.UpdatedHoursAgo)}</span>
-                </a></li>
-                """);
-        }
+        var rows = Desk.TicketList(S.Tickets.OrderBy(t => t.UpdatedHoursAgo).Select(t => new DeskRow(
+            $"/demo/inbox/{t.Number}", t.Number, t.Subject,
+            $"{S.Person(t.RequesterId).Name} · {S.Category(t.CategorySlug).Name} · {Source(t)}",
+            t.Status, t.ReopenRequested, t.Priority,
+            $"{(t.AssigneeId is { } a ? S.Person(a).Name : "Unassigned")} · {Ago(t.UpdatedHoursAgo)}")), "No tickets.");
         var open = S.Tickets.Count(t => t.Status is "open" or "in_progress" or "waiting" || t.ReopenRequested);
         return Layout(c, staff: true, "Inbox", $"""
             <div class="page-head"><h1>Inbox</h1><p class="meta">{open} need attention · {S.Tickets.Count} in all</p></div>
-            <ul class="ticket-list">{rows}</ul>
+            {rows}
             """);
     }
 
@@ -92,18 +85,11 @@ internal static class DemoPages
             : "<ul class=\"plain-list\">" + string.Concat(others.Select(o =>
                 $"<li><a href=\"/demo/inbox/{o.Number}\">#{o.Number} {H(o.Subject)}</a> {StatusBadge(o)}</li>")) + "</ul>";
 
-        var options = new StringBuilder();
-        string Select(string name, string label, IEnumerable<(string Value, string Text)> items, string? selected)
-        {
-            var sb = new StringBuilder($"<label>{label}<select name=\"{name}\">");
-            foreach (var (v, text) in items)
-                sb.Append($"<option value=\"{H(v)}\"{(v == selected ? " selected" : "")}>{H(text)}</option>");
-            return sb.Append("</select></label>").ToString();
-        }
-        options.Append(Select("status", "Status", Statuses.Select(s => (s.Key, s.Value)), t.Status))
-            .Append(Select("priority", "Priority", Priorities.Select(p => (p, Cap(p))), t.Priority))
-            .Append(Select("category", "Category", S.Categories.Select(x => (x.Slug, x.Name + (x.Active ? "" : " (inactive)"))), t.CategorySlug))
-            .Append(Select("assignee", "Assignee", new[] { ("", "Unassigned") }.Concat(S.People.Where(p => p.Staff).Select(p => (p.Id, p.Name))), t.AssigneeId ?? ""));
+        var options = new StringBuilder()
+            .Append(Desk.Select("status", "Status", Desk.Statuses.Select(s => (s.Key, s.Value)), t.Status))
+            .Append(Desk.Select("priority", "Priority", Desk.Priorities.Select(p => (p, Desk.Cap(p))), t.Priority))
+            .Append(Desk.Select("category", "Category", S.Categories.Select(x => (x.Slug, x.Name + (x.Active ? "" : " (inactive)"))), t.CategorySlug))
+            .Append(Desk.Select("assignee", "Assignee", new[] { ("", "Unassigned") }.Concat(S.People.Where(p => p.Staff).Select(p => (p.Id, p.Name))), t.AssigneeId ?? ""));
 
         var canned = string.Concat(S.Canned.Select(x => $"<option>{H(x.Title)}</option>"));
 
@@ -177,22 +163,12 @@ internal static class DemoPages
 
     private static string MyTickets(IConfiguration c)
     {
-        var rows = new StringBuilder();
-        foreach (var t in S.Tickets.Where(t => t.RequesterId == DemoSample.MemberGuestId).OrderBy(t => t.UpdatedHoursAgo))
-        {
-            rows.Append($"""
-                <li><a class="ticket-row" href="/demo/member/tickets/{t.Number}">
-                  <span class="num">#{t.Number}</span>
-                  <span class="subject">{H(t.Subject)}</span>
-                  <span class="meta">{H(S.Category(t.CategorySlug).Name)}</span>
-                  <span class="badges">{StatusBadge(t)}</span>
-                  <span class="meta right">{Ago(t.UpdatedHoursAgo)}</span>
-                </a></li>
-                """);
-        }
+        var rows = Desk.TicketList(S.Tickets.Where(t => t.RequesterId == DemoSample.MemberGuestId).OrderBy(t => t.UpdatedHoursAgo)
+            .Select(t => new DeskRow($"/demo/member/tickets/{t.Number}", t.Number, t.Subject, S.Category(t.CategorySlug).Name,
+                t.Status, t.ReopenRequested, null, Ago(t.UpdatedHoursAgo))), "No tickets yet.");
         return Layout(c, staff: false, "My tickets", $"""
             <div class="page-head"><h1>My tickets</h1><a class="button primary" href="/demo/member/new">New ticket</a></div>
-            <ul class="ticket-list">{rows}</ul>
+            {rows}
             """);
     }
 
@@ -243,78 +219,48 @@ internal static class DemoPages
 
     // ===== Shared pieces =====
 
-    private static string Thread(DemoTicket t, bool staff)
-    {
-        var sb = new StringBuilder("<ol class=\"thread\">");
-        foreach (var m in t.Messages.OrderByDescending(m => m.HoursAgo))
+    private static string Thread(DemoTicket t, bool staff) => Desk.Thread(t.Messages
+        .OrderByDescending(m => m.HoursAgo)
+        .Where(m => staff || m.Kind != DemoMessageKind.InternalNote)
+        .Select(m =>
         {
-            if (!staff && m.Kind == DemoMessageKind.InternalNote) continue;
             var author = S.Person(m.AuthorId);
-            var (who, cls) = m.Kind switch
+            var (who, kind) = m.Kind switch
             {
-                DemoMessageKind.Requester => (staff ? author.Name : "You", "msg requester"),
-                DemoMessageKind.Staff => (author.Name + " · Staff", "msg staff"),
-                DemoMessageKind.SupportTeam => (staff ? $"Support Team (posted by {author.Name})" : "Support Team", "msg staff"),
-                _ => ($"Internal note · {author.Name}", "msg note"),
+                DemoMessageKind.Requester => (staff ? author.Name : "You", "requester"),
+                DemoMessageKind.Staff => (author.Name + " · Staff", "staff"),
+                DemoMessageKind.SupportTeam => (staff ? $"Support Team (posted by {author.Name})" : "Support Team", "staff"),
+                _ => ($"Internal note · {author.Name}", "note"),
             };
-            sb.Append($"<li class=\"{cls}\"><div class=\"msg-head\"><strong>{H(who)}</strong><span class=\"meta\">{Ago(m.HoursAgo)}</span></div>")
-                .Append($"<p>{H(m.Text)}</p>");
-            foreach (var a in m.Attachments)
-            {
-                var href = $"/demo/files/{t.Number}/{H(a.File)}";
-                sb.Append("<p class=\"attachment\">");
-                if (a.ContentType.StartsWith("image/", StringComparison.Ordinal))
-                    sb.Append($"<a href=\"{href}\"><img src=\"{href}\" alt=\"{H(a.File)}, attached\" width=\"240\"></a><br>");
-                sb.Append($"<a href=\"{href}\">{H(a.File)}</a> <span class=\"meta\">{H(a.Size)}</span></p>");
-            }
-            sb.Append("</li>");
-        }
-        return sb.Append("</ol>").ToString();
-    }
+            return new DeskMessage(who, kind, Ago(m.HoursAgo), m.Text,
+                m.Attachments.Select(a => new DeskFile($"/demo/files/{t.Number}/{a.File}", a.File, a.ContentType, a.Size)).ToArray());
+        }));
 
-    private static readonly Dictionary<string, string> Statuses = new()
-    {
-        ["open"] = "Open", ["in_progress"] = "In progress", ["waiting"] = "Waiting", ["resolved"] = "Resolved", ["closed"] = "Closed",
-    };
+    private static string StatusBadge(DemoTicket t) => Desk.StatusBadge(t.Status, t.ReopenRequested);
 
-    private static readonly string[] Priorities = ["low", "normal", "high", "urgent"];
-
-    private static string Cap(string s) => char.ToUpperInvariant(s[0]) + s[1..];
-
-    private static string StatusBadge(DemoTicket t) =>
-        $"<span class=\"badge status-{t.Status}\">{Statuses[t.Status]}</span>"
-        + (t.ReopenRequested ? "<span class=\"badge warn\">Reopen requested</span>" : "");
-
-    private static string PriorityBadge(DemoTicket t) =>
-        t.Priority is "high" or "urgent" ? $"<span class=\"badge prio-{t.Priority}\">{Cap(t.Priority)}</span>" : "";
+    private static string PriorityBadge(DemoTicket t) => Desk.PriorityBadge(t.Priority);
 
     private static string Source(DemoTicket t) => t.Source == "discord" ? "from Discord" : "from the web";
 
     private static string Layout(IConfiguration c, bool staff, string title, string main)
     {
         var nav = staff
-            ? "<a href=\"/demo/inbox\">Inbox</a><a href=\"/demo/settings\">Settings</a>"
-            : "<a href=\"/demo/member/tickets\">My tickets</a><a href=\"/demo/member/new\">New ticket</a>";
+            ? new[] { new DeskLink("/demo/inbox", "Inbox"), new DeskLink("/demo/settings", "Settings") }
+            : new[] { new DeskLink("/demo/member/tickets", "My tickets"), new DeskLink("/demo/member/new", "New ticket") };
         var other = staff
             ? "<a class=\"button small\" href=\"/demo/member\">See the member's side</a>"
             : "<a class=\"button small\" href=\"/demo\">See the staff side</a>";
         var who = staff ? "You're staff (Sam)" : "You're a member (Alex)";
-        var body = $"""
+        var banner = $"""
             <div class="demo-banner" role="region" aria-label="Demo">
-              <p><strong>Demo</strong> · {who} of a sample community. Nothing here can be sent or changed. These pages
-              preview the console, which is still being built.</p>
+              <p><strong>Demo</strong> · {who} of a sample community. Nothing here can be sent or changed. Self-hosted, this
+              desk is the same console over your own community's tickets.</p>
               <div class="demo-actions">{other}
                 <form method="post" action="{DemoSession.LeavePath}"><button class="button small ghost" type="submit">Leave the demo</button></form>
               </div>
             </div>
-            <header class="site-header desk">
-              <span class="brand">{H(S.Community)} <span class="meta">help desk</span></span>
-              <nav class="desk-nav">{nav}</nav>
-              {ThemeSwitch}
-            </header>
-            <main class="desk-main">{main}</main>
-            <footer class="site-footer"><p><a href="{H(AboutPage.FooterHref(c))}">Runs Agent Support</a></p></footer>
             """;
-        return Page($"{title} · Demo", "The Agent Support demo: a sample community's help desk.", body, null, "desk-page");
+        return Desk.Layout(new DeskChrome(S.Community, nav, AboutPage.FooterHref(c), banner), $"{title} · Demo",
+            main, "The Agent Support demo: a sample community's help desk.");
     }
 }

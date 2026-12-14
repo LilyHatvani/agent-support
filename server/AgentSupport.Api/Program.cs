@@ -73,6 +73,7 @@ app.UseSupportApi();
 // The standalone core: sign-in and setup, the instance's communities, and the console (docs/ROADMAP.md AS3).
 app.MapStandaloneSignIn();
 app.MapCommunityRoutes();
+app.MapConsolePages();
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
 app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));

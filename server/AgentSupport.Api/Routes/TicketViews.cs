@@ -33,6 +33,28 @@ public sealed class TicketViews(
 
     private readonly ILogger _logger = loggerFactory.Create<TicketViews>();
 
+    /// <summary>A requester's own tickets, a page of them (the route's list and the console's).</summary>
+    public async Task<WirePage<WireRequesterTicketSummary>> RequesterListAsync(
+        PersonContext person, TicketStatus? status, string? cursor, int limit, CancellationToken cancellationToken)
+    {
+        var page = await tickets.ListForRequesterAsync(person.Tenant.Id, person.Caller.IdentityId, status, cursor, limit, cancellationToken);
+        var items = page.Items
+            .Select(row => Audience.RequesterSummary(row, person.Caller.IdentityId))
+            .OfType<RequesterTicketSummaryView>()
+            .Select(BrowserWire.Summary)
+            .ToArray();
+        return new WirePage<WireRequesterTicketSummary>(items, page.NextCursor);
+    }
+
+    /// <summary>The staff inbox, a page of it (the route's list and the console's).</summary>
+    public async Task<WirePage<WireStaffTicketSummary>> StaffListAsync(PersonContext person, StaffTicketQuery query, CancellationToken cancellationToken)
+    {
+        var page = await tickets.ListForStaffAsync(person.Tenant.Id, query, cancellationToken);
+        var names = await FreshNamesAsync(person.Tenant, page.Names, cancellationToken);
+        var items = page.Items.Select(row => BrowserWire.Summary(Audience.StaffSummary(row, names), row.Ticket.CreatedVia)).ToArray();
+        return new WirePage<WireStaffTicketSummary>(items, page.NextCursor);
+    }
+
     public async Task<WireRequesterTicket?> RequesterTicketAsync(PersonContext person, long number, CancellationToken cancellationToken)
     {
         var transcript = await tickets.GetTranscriptAsync(person.Tenant.Id, number, cancellationToken);
