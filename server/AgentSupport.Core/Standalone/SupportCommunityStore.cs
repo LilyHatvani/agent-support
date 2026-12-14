@@ -93,6 +93,22 @@ public sealed class SupportCommunityStore(NpgsqlDataSource dataSource)
             return true;
         });
 
+    /// <summary>The server's staff roles, by a manager (NULL keeps a role, 0 clears it). 404 for anyone else.</summary>
+    public Task SetStaffRolesAsync(Guid tenantId, Guid actorAccountId, ulong applicationId, ulong? supportRoleId, ulong? adminRoleId,
+        CancellationToken cancellationToken) =>
+        SupportDb.CallAsync(async () =>
+        {
+            await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT support.fn_support_set_community_staff_roles(@tenant, @actor, @app, @support, @admin)",
+                new
+                {
+                    tenant = tenantId, actor = actorAccountId, app = unchecked((long)applicationId),
+                    support = supportRoleId is { } s ? unchecked((long)s) : (long?)null, admin = adminRoleId is { } a ? unchecked((long)a) : (long?)null,
+                }, cancellationToken: cancellationToken));
+            return true;
+        });
+
     /// <summary>What the community's bot saw of a member in its server (AS4 calls it).</summary>
     public Task SetFactsAsync(Guid tenantId, Guid accountId, bool discordAdmin, IReadOnlyCollection<ulong> roleIds, CancellationToken cancellationToken) =>
         SupportDb.CallAsync(async () =>

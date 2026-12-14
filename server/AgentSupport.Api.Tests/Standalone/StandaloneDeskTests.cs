@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentSupport.Api.Tests.Support;
 using AgentSupport.Core.Tests.Database;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AgentSupport.Api.Tests.Standalone;
@@ -246,6 +247,39 @@ public sealed class StandaloneDeskTests : IClassFixture<SupportDatabaseFixture>,
         Assert.False(_host.Adapter.Answers.ContainsKey(memberSubject!));
         var after = await Json(await platformStaff.GetAsync($"/api/helpdesk/tenants/{main}/staff/tickets/{number}"));
         Assert.Equal(JsonValueKind.Null, after.GetProperty("assignee").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_servers_staff_roles_are_set_by_a_manager_and_logged_and_plain_staff_cannot_set_them()
+    {
+        var key = await CommunityAsync();
+        var staffDiscord = Snowflake();
+        await _owner.PostAsJsonAsync($"/api/communities/{key}/staff", new { discordUserId = staffDiscord, role = "staff" });
+        var staff = await _host.SignedInAsync(staffDiscord, "Plain Staff");
+
+        Assert.Equal(HttpStatusCode.NotFound, (await staff.PutAsJsonAsync($"/api/communities/{key}/discord", new { supportRoleId = "777" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _owner.PutAsJsonAsync($"/api/communities/{key}/discord", new { supportRoleId = "555", adminRoleId = "666" })).StatusCode);
+
+        var roles = await Json(await _owner.GetAsync($"/api/communities/{key}/discord"));
+        Assert.Equal("555", roles.GetProperty("supportRoleId").GetString());
+        Assert.Equal("666", roles.GetProperty("adminRoleId").GetString());
+        Assert.Equal(1L, await _db.ScalarAsync<long>(
+            "SELECT count(*) FROM support.support_admin_events e JOIN support.support_tenants t ON t.id = e.tenant_id WHERE t.key = @k AND e.kind = 'staff_roles_set'",
+            ("k", key)));
+    }
+
+    [Fact]
+    public async Task A_communitys_lapsed_upload_is_swept_like_the_integrated_tenants()
+    {
+        var key = await CommunityAsync();
+        var member = await _host.SignedInAsync(Snowflake(), "Uploader");
+        var mint = await Json(await member.PostAsJsonAsync($"/api/helpdesk/tenants/{key}/me/uploads", new { fileName = "a.txt", contentType = "text/plain", sizeBytes = 3 }));
+        var upload = Guid.Parse(mint.GetProperty("uploadId").GetString()!);
+        await _db.ExecuteAsync("UPDATE support.support_upload_records SET created_at = NOW() - interval '2 hours', expires_at = NOW() - interval '1 hour' WHERE id = @id", ("id", upload));
+
+        await _host.Services.GetRequiredService<AgentSupport.Api.Workers.StagingSweepWorker>().RunOnceAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0L, await _db.ScalarAsync<long>("SELECT count(*) FROM support.support_upload_records WHERE id = @id", ("id", upload)));
     }
 
     private HttpClient Bearer(string sub)

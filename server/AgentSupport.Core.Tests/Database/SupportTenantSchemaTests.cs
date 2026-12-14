@@ -329,6 +329,7 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "fn_support_rename_community(p_tenant_id uuid, p_actor uuid, p_name text)",
             "fn_support_set_member_role(p_tenant_id uuid, p_actor uuid, p_account_id uuid, p_role text)",
             "fn_support_set_member_facts(p_tenant_id uuid, p_account_id uuid, p_discord_admin boolean, p_discord_role_ids bigint[])",
+            "fn_support_set_community_staff_roles(p_tenant_id uuid, p_actor uuid, p_application_id bigint, p_support_role_id bigint, p_admin_role_id bigint)",
         ];
 
         var actual = (await db.RuntimeRowsAsync(

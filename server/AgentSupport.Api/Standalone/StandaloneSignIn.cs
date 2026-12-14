@@ -39,11 +39,27 @@ public static class StandaloneSignIn
         });
         services.AddSingleton<IProviderSignInCompletion, Completion>();
 
-        var perMinute = Math.Max(1, config.GetValue("Support:Auth:RateLimitPerMinute", 10));
-        services.Configure<RateLimiterOptions>(o => o.AddPolicy(AuthPolicy, ctx =>
-            RateLimitPartition.GetFixedWindowLimiter("auth:" + AgentSupport.Demo.DemoSession.ClientKey(ctx),
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
+        var perMinute = Math.Max(1, config.GetValue("Support:Auth:RateLimitPerMinute", 20));
+        services.Configure<RateLimiterOptions>(o => o.AddPolicy(AuthPolicy, new AuthRateLimit(perMinute)));
         return services;
+    }
+
+    /// <summary>
+    /// Sign-in's own limit, per client (Support__Proxy__ClientIpHeader names the header a proxy writes; without it every
+    /// visitor behind one proxy shares the limit), with its own answer: the demo's refusal page is the demo's.
+    /// </summary>
+    private sealed class AuthRateLimit(int perMinute) : IRateLimiterPolicy<string>
+    {
+        public Func<OnRejectedContext, CancellationToken, ValueTask>? OnRejected { get; } = async (context, ct) =>
+        {
+            context.HttpContext.Response.Headers.RetryAfter = "60";
+            await ApiResults.Error(StatusCodes.Status429TooManyRequests, HostCodes.RateLimited,
+                $"Too many sign-in attempts from here: at most {perMinute} a minute. Try again in a minute.").ExecuteAsync(context.HttpContext);
+        };
+
+        public RateLimitPartition<string> GetPartition(HttpContext httpContext) =>
+            RateLimitPartition.GetFixedWindowLimiter("auth:" + AgentSupport.Demo.DemoSession.ClientKey(httpContext),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
     }
 
     public static void MapStandaloneSignIn(this WebApplication app)

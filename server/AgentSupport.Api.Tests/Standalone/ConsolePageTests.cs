@@ -112,10 +112,30 @@ public sealed class ConsolePageTests : IClassFixture<SupportDatabaseFixture>, IA
     }
 
     [Fact]
+    public async Task An_owner_recovered_with_a_new_setup_token_reaches_the_settings_and_can_give_themselves_a_role()
+    {
+        _host.SetupToken = "setup-" + Guid.NewGuid().ToString("N") + "-recovered";
+        var (recovered, _) = await _host.SetupAsync(Snowflake(), "Recovered Owner");
+
+        var settings = await recovered.GetAsync($"/c/{_key}/settings");
+        Assert.Equal(HttpStatusCode.OK, settings.StatusCode);
+        Assert.Contains("Discord user id", await settings.Content.ReadAsStringAsync());
+        // No role here yet: the inbox is staff's, and the page says so.
+        Assert.Equal(HttpStatusCode.Forbidden, (await recovered.GetAsync($"/c/{_key}/inbox")).StatusCode);
+
+        var me = (await Json(await recovered.GetAsync("/api/auth/me"))).GetProperty("accountId").GetString();
+        Assert.Equal(HttpStatusCode.NoContent, (await recovered.PostAsJsonAsync($"/api/communities/{_key}/staff", new { accountId = me, role = "owner" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await recovered.GetAsync($"/c/{_key}/inbox")).StatusCode);
+    }
+
+    [Fact]
     public async Task Pages_that_attach_files_may_post_to_the_bucket_and_no_page_may_reach_anywhere_else()
     {
         var attach = (await _member.GetAsync($"/c/{_key}/tickets/new")).Headers.GetValues("Content-Security-Policy").Single();
         Assert.Contains("connect-src 'self' https://bucket.test;", attach);
+        // A ticket's page shows attached pictures from the bucket's signed address.
+        var ticket = (await _member.GetAsync($"/c/{_key}/tickets/{_number}")).Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("img-src 'self' https://bucket.test;", ticket);
         var list = (await _member.GetAsync($"/c/{_key}/tickets")).Headers.GetValues("Content-Security-Policy").Single();
         Assert.Contains("connect-src 'self';", list);
         Assert.DoesNotContain("bucket.test", list);

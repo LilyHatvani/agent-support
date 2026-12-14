@@ -146,11 +146,8 @@ public static class CommunityRoutes
             return ApiResults.Error(StatusCodes.Status409Conflict, StandaloneCodes.BotNotConfigured,
                 "Set up the community's bot first (HELPDESK_BOT_APPLICATION_ID): its roles are the bot's server settings.");
         var body = await JsonBody.ReadAsync(http.Request, emptyAllowed: false, "supportRoleId", "adminRoleId");
-        await transport.UpsertSettingsAsync(c.Tenant.Id, app, c.Summary.GuildId, new SupportDiscordSettingsChange
-        {
-            SupportRoleId = RoleChange(body, "supportRoleId"),
-            AdminRoleId = RoleChange(body, "adminRoleId"),
-        }, http.RequestAborted);
+        await communities.SetStaffRolesAsync(c.Tenant.Id, StandaloneSignIn.Current(http).AccountId, app,
+            RoleChange(body, "supportRoleId"), RoleChange(body, "adminRoleId"), http.RequestAborted);
         return Results.NoContent();
     }
 

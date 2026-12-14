@@ -59,12 +59,14 @@ internal static class Html
     public static IResult Result(string html, int status, string policy) => new HtmlResult(html, status, policy);
 
     /// <summary>
-    /// The default policy, letting the page also send to <paramref name="origin"/> (fetch and form posts): the console's
-    /// browser upload goes straight to the attachment bucket. Null keeps the default.
+    /// The default policy, letting the page also send to <paramref name="origin"/> (fetch and form posts) and show images
+    /// from it: the console's browser upload goes straight to the attachment bucket, and an attached picture is shown
+    /// from its signed address there. Null keeps the default.
     /// </summary>
     public static string PolicyAllowing(string? origin) => origin is null
         ? ContentSecurityPolicy
         : ContentSecurityPolicy.Replace("connect-src 'self';", $"connect-src 'self' {origin};", StringComparison.Ordinal)
+            .Replace("img-src 'self';", $"img-src 'self' {origin};", StringComparison.Ordinal)
             .Replace("form-action 'self';", $"form-action 'self' {origin};", StringComparison.Ordinal);
 
     public static void ApplyHeaders(HttpResponse response) => ApplyHeaders(response, ContentSecurityPolicy);

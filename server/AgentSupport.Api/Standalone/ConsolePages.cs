@@ -118,7 +118,7 @@ internal static class ConsolePages
                 <div class="card">
                   <h2>This instance's communities</h2>
                   {(all.Count == 0 ? "<p class=\"meta\">None yet: make the first one below.</p>" : "<ul class=\"plain-list\">" + string.Concat(all.Select(x =>
-                      $"<li><a href=\"/c/{H(x.Key)}/inbox\">{H(x.Name)}</a> <span class=\"meta\">/c/{H(x.Key)} · server {x.GuildId}</span></li>")) + "</ul>")}
+                      $"<li><a href=\"/c/{H(x.Key)}/settings\">{H(x.Name)}</a> <span class=\"meta\">/c/{H(x.Key)} · server {x.GuildId}</span></li>")) + "</ul>")}
                 </div>
                 <form class="card fields" method="post" data-api="POST /api/instance/communities" data-after="/c/:key/settings">
                   <h2>Make a community</h2>
@@ -274,7 +274,9 @@ internal static class ConsolePages
         var fields = new StringBuilder()
             .Append(Desk.Select("status", "Status", Desk.Statuses.Select(s => (s.Key, s.Value)), t.Status))
             .Append(Desk.Select("priority", "Priority", Desk.Priorities.Select(p => (p, Desk.Cap(p))), t.Priority))
-            .Append(Desk.Select("categoryId", "Category", cats.Select(x => (x.Id.ToString("D"), x.Name + (x.IsActive ? "" : " (inactive)"))), t.Category?.Id));
+            .Append(Desk.Select("categoryId", "Category",
+                (t.Category is null ? new[] { ("", "No category") } : []).Concat(cats.Select(x => (x.Id.ToString("D"), x.Name + (x.IsActive ? "" : " (inactive)")))),
+                t.Category?.Id ?? ""));
         var assignees = new[] { ("", "Unassigned") }.Concat(staff.Select(m => (m.IdentityId, m.DisplayName)));
         var reopen = t.ReopenRequest is { State: "pending" }
             ? $"""
@@ -337,12 +339,18 @@ internal static class ConsolePages
         ISupportCategoryStore categories, SupportCommunityStore communities, TenantCapabilities capabilities, SupportAccountStore accounts,
         ISupportTransportStore transport, BotApplicationSetting bot)
     {
-        var (person, refused) = await SettleAsync(http, settler, key, SupportAudience.Staff);
+        // Staff, and the community's managers (its owners, and the instance's owner even with no role here: a recovered
+        // owner gives themselves one from this page).
+        var (person, refused) = await SettleAsync(http, settler, key, SupportAudience.Requester);
         if (person is null) return refused!;
+        var caps = await capabilities.CommunityAsync(person.Tenant, person.Caller.Subject, http.RequestAborted);
+        var manage = caps.Grants(CommunityCapabilities.Manage);
+        if (!manage && !caps.Grants(SupportCapabilities.TicketView))
+            return Result(Plainly(c, "This is the staff's side",
+                $"<h1>This is the staff's side</h1><p>You aren't staff of this community. <a href=\"/c/{H(key)}/tickets\">Your tickets here</a>.</p>"), 403);
         var community = await communities.GetAsync(person.Tenant.Id, http.RequestAborted);
-        var manage = person.Capabilities?.Grants(CommunityCapabilities.Manage) == true;
         var manageWhy = manage ? "" : " disabled title=\"Only the community's owners change this.\"";
-        var actWhy = person.Capabilities?.Grants(SupportCapabilities.TicketAct) == true ? "" : " disabled title=\"You can read tickets here but not change them.\"";
+        var actWhy = caps.Grants(SupportCapabilities.TicketAct) ? "" : " disabled title=\"Only the community's staff change categories.\"";
 
         var cats = await categories.ListAsync(person.Tenant.Id, includeInactive: true, http.RequestAborted);
         var catList = cats.Count == 0 ? "<p class=\"meta\">No categories yet: people can open tickets once there is one.</p>"
@@ -465,10 +473,11 @@ internal static class ConsolePages
         var community = await communities.GetAsync(person.Tenant.Id, http.RequestAborted);
         var key = person.Tenant.Key;
         // The header links what this person may open: staff see the inbox and settings, everyone their own tickets.
-        var staff = person.Audience == SupportAudience.Staff
-            || (await capabilities.CommunityAsync(person.Tenant, person.Caller.Subject, http.RequestAborted)).Grants(SupportCapabilities.TicketView);
+        var caps = await capabilities.CommunityAsync(person.Tenant, person.Caller.Subject, http.RequestAborted);
+        var staff = caps.Grants(SupportCapabilities.TicketView);
         var nav = new List<DeskLink>();
-        if (staff) { nav.Add(new($"/c/{key}/inbox", "Inbox")); nav.Add(new($"/c/{key}/settings", "Settings")); }
+        if (staff) nav.Add(new($"/c/{key}/inbox", "Inbox"));
+        if (staff || caps.Grants(CommunityCapabilities.Manage)) nav.Add(new($"/c/{key}/settings", "Settings"));
         nav.Add(new($"/c/{key}/tickets", "My tickets"));
         nav.Add(new($"/c/{key}/tickets/new", "New ticket"));
         return Page(http, c, title, community?.Name ?? key, main, nav, bucket);

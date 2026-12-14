@@ -14,19 +14,32 @@ using ILoggerFactory = AgentSupport.Core.Logging.ILoggerFactory;
 namespace AgentSupport.Api.Workers;
 
 /// <summary>
-/// The tenants this host's workers serve: the configured integrated tenant (community tenants join with their own
-/// milestone). A tenant that doesn't exist yet is skipped.
+/// The tenants this host's workers serve. The adapter's outbox serves the configured integrated tenant only; the upload
+/// sweep and erasure serve it and every community tenant on the instance. A tenant that doesn't exist yet is skipped.
 /// </summary>
-public sealed class WorkerTenants(ISupportTenantStore tenants, AgentSupport.Api.Hosting.IntegratedTenantSettings integrated)
+public sealed class WorkerTenants(
+    ISupportTenantStore tenants, AgentSupport.Api.Hosting.IntegratedTenantSettings integrated, AgentSupport.Core.Standalone.SupportCommunityStore communities)
 {
     public IReadOnlyList<string> Keys { get; } = integrated.Key is { } key ? [key] : [];
 
+    /// <summary>The integrated tenant, when configured and present (the adapter's outbox).</summary>
     public async Task<IReadOnlyList<SupportTenant>> ListAsync(CancellationToken cancellationToken)
     {
         var found = new List<SupportTenant>();
         foreach (var key in Keys)
         {
             if (await tenants.GetByKeyAsync(key, cancellationToken) is { Kind: SupportTenantKind.Integrated } tenant) found.Add(tenant);
+        }
+        return found;
+    }
+
+    /// <summary>The integrated tenant and every community tenant (the upload sweep and erasure).</summary>
+    public async Task<IReadOnlyList<SupportTenant>> ListServedAsync(CancellationToken cancellationToken)
+    {
+        var found = (await ListAsync(cancellationToken)).ToList();
+        foreach (var community in await communities.ListAsync(cancellationToken))
+        {
+            if (await tenants.GetByIdAsync(community.TenantId, cancellationToken) is { Kind: SupportTenantKind.Community } tenant) found.Add(tenant);
         }
         return found;
     }
@@ -159,7 +172,7 @@ public sealed class StagingSweepWorker(
     {
         if (!objects.IsConfigured) return;
         var now = clock.GetUtcNow();
-        var known = await tenants.ListAsync(cancellationToken);
+        var known = await tenants.ListServedAsync(cancellationToken);
         foreach (var tenant in known)
             await pipeline.DeleteQuietlyAsync(await uploads.SweepExpiredAsync(tenant.Id, 500, cancellationToken));
 
@@ -200,7 +213,7 @@ public sealed class ErasureWorker(
     public override async Task RunOnceAsync(CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        foreach (var tenant in await tenants.ListAsync(cancellationToken))
+        foreach (var tenant in await tenants.ListServedAsync(cancellationToken))
         {
             foreach (var job in await jobs.ListPendingAsync(tenant.Id, 50, cancellationToken))
             {

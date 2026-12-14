@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS support.support_admin_events (
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT support_admin_events_kind_check CHECK (kind IN (
         'instance_claimed', 'login_bound', 'integrated_tenant_created', 'community_created', 'community_renamed',
-        'member_role_set', 'member_role_removed'))
+        'member_role_set', 'member_role_removed', 'staff_roles_set'))
 );
 
 SELECT support.support_ensure('ix_support_admin_events_tenant',
@@ -558,6 +558,28 @@ BEGIN
     END IF;
     PERFORM support_admin_event(v_t.id, CASE WHEN p_role IS NULL THEN 'member_role_removed' ELSE 'member_role_set' END,
         p_actor, p_account_id, jsonb_build_object('from', v_m.role, 'to', p_role));
+END;
+$$;
+
+-- The server's staff roles (its support and admin role ids, in the bot's settings for that server): whoever holds one
+-- is staff here as on Discord, so only the community's managers set them, and each change is logged. NULL keeps a role,
+-- 0 clears it (fn_support_upsert_discord_settings's rule).
+CREATE OR REPLACE FUNCTION support.fn_support_set_community_staff_roles(
+    p_tenant_id UUID, p_actor UUID, p_application_id BIGINT, p_support_role_id BIGINT, p_admin_role_id BIGINT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = support, pg_temp
+AS $$
+DECLARE
+    v_t support_tenants := support_managed_community(p_tenant_id, p_actor);
+BEGIN
+    IF p_application_id IS NULL OR p_application_id <= 0 THEN
+        PERFORM support_refuse(422, 'application_invalid');
+    END IF;
+    PERFORM fn_support_upsert_discord_settings(v_t.id, p_application_id, v_t.guild_id, NULL, NULL, p_admin_role_id, p_support_role_id, NULL, NULL);
+    PERFORM support_admin_event(v_t.id, 'staff_roles_set', p_actor, NULL,
+        jsonb_build_object('support_role_id', p_support_role_id::text, 'admin_role_id', p_admin_role_id::text));
 END;
 $$;
 
