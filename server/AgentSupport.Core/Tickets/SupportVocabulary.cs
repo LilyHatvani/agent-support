@@ -53,6 +53,9 @@ public enum TicketEventKind
     LegalHold,
     Redacted,
     Migrated,
+    Tags,
+    MessageRetracted,
+    PersonRequested,
 }
 
 /// <summary>
@@ -167,6 +170,9 @@ public static class SupportVocabulary
         TicketEventKind.LegalHold => "legal_hold",
         TicketEventKind.Redacted => "redacted",
         TicketEventKind.Migrated => "migrated",
+        TicketEventKind.Tags => "tags",
+        TicketEventKind.MessageRetracted => "message_retracted",
+        TicketEventKind.PersonRequested => "person_requested",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 

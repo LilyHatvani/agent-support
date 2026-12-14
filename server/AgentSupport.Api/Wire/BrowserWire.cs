@@ -35,7 +35,8 @@ public sealed record WireMessage(
     string CreatedAt,
     string? RedactedAt,
     IReadOnlyList<WireAttachment> Attachments,
-    string? DiscordDelivery = null);
+    string? DiscordDelivery = null,
+    string? RetractedAt = null);
 
 public sealed record WireMessagePage(IReadOnlyList<WireMessage> Messages, bool HasMore, long? OldestSeq);
 
@@ -183,7 +184,8 @@ public static class BrowserWire
         m.Origin,
         WireText.At(m.CreatedAt),
         RedactedAt: null,
-        m.Attachments.Select(Attachment).ToArray());
+        m.Attachments.Select(Attachment).ToArray(),
+        RetractedAt: WireText.At(m.RetractedAt));
 
     public static WireMessage Message(StaffMessageView m, Guid viewer, string? discordDelivery) => new(
         WireText.Id(m.Id),
@@ -199,7 +201,8 @@ public static class BrowserWire
         WireText.At(m.CreatedAt),
         WireText.At(m.RedactedAt),
         m.Attachments.Select(Attachment).ToArray(),
-        discordDelivery);
+        discordDelivery,
+        WireText.At(m.RetractedAt));
 
     public static WireRequesterTicket Ticket(RequesterTicketView t) => new(
         t.Number,

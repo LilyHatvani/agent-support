@@ -302,29 +302,35 @@ public static class StaffRoutes
             : ApiResults.NotFound();
 
     /// <summary>Who can take tickets in the person's tenant, by name (the route's list and the console's assignee picker).</summary>
-    internal static async Task<IReadOnlyList<WireStaffMember>?> MembersAsync(
+    internal static Task<IReadOnlyList<WireStaffMember>?> MembersAsync(
         PersonContext person, ITenantAdapter adapter, ISupportIdentityStore identities, SupportCommunityStore communities,
+        TenantCapabilities capabilities, CancellationToken ct) =>
+        MembersAsync(person.Tenant, adapter, identities, communities, capabilities, ct);
+
+    /// <summary>Who can take tickets in <paramref name="tenant"/> (the MCP door's staff list too).</summary>
+    internal static async Task<IReadOnlyList<WireStaffMember>?> MembersAsync(
+        SupportTenant tenant, ITenantAdapter adapter, ISupportIdentityStore identities, SupportCommunityStore communities,
         TenantCapabilities capabilities, CancellationToken ct)
     {
-        if (person.Tenant.IdentityIssuer is not { } issuer) return null;
+        if (tenant.IdentityIssuer is not { } issuer) return null;
         // Who can take tickets: the adapter's list for the integrated tenant, the community's own staff for a community.
         IEnumerable<(string Sub, string? DisplayName)> staff;
-        if (person.Tenant.CapabilitySource == SupportCapabilitySource.Adapter)
+        if (tenant.CapabilitySource == SupportCapabilitySource.Adapter)
         {
             staff = (await adapter.StaffMembersAsync(ct)).Members.Select(m => (m.Sub, m.DisplayName));
         }
         else
         {
-            var roles = await capabilities.RolesAsync(person.Tenant, ct);
-            var everyone = await communities.MembersAsync(person.Tenant.Id, ct);
+            var roles = await capabilities.RolesAsync(tenant, ct);
+            var everyone = await communities.MembersAsync(tenant.Id, ct);
             staff = everyone
-                .Where(m => CommunityCapabilities.For(m, person.Tenant.GuildId ?? 0, roles, isInstanceOwner: false).Grants(SupportCapabilities.TicketAct))
+                .Where(m => CommunityCapabilities.For(m, tenant.GuildId ?? 0, roles, isInstanceOwner: false).Grants(SupportCapabilities.TicketAct))
                 .Select(m => (m.AccountId.ToString("D"), m.DisplayName));
         }
         var members = new List<WireStaffMember>();
         foreach (var (sub, displayName) in staff.Take(500))
         {
-            var id = await identities.EnsureAsync(person.Tenant.Id, issuer, sub, displayName, ct);
+            var id = await identities.EnsureAsync(tenant.Id, issuer, sub, displayName, ct);
             members.Add(new WireStaffMember(WireText.Id(id), displayName ?? "Support staff"));
         }
         return members.OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();

@@ -30,7 +30,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
 
     private const string MessageColumns =
         "ticket_id, message_id, seq, author_identity_id, author_display_name, author_erased, author_role, visibility, staff_masked, " +
-        "is_assistant, content, origin, discord_message_id, created_at, redacted_at";
+        "is_assistant, content, origin, discord_message_id, created_at, redacted_at, retracted_at";
 
     // ---- reads ----
 
@@ -592,6 +592,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
         DiscordMessageId = SupportDb.FromDb(r.discord_message_id),
         CreatedAt = SupportDb.Utc(r.created_at),
         RedactedAt = SupportDb.Utc(r.redacted_at),
+        RetractedAt = SupportDb.Utc(r.retracted_at),
     };
 
     private static SupportEventRecord ToEvent(EventRow r) => new()
@@ -664,6 +665,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
         public long? discord_message_id { get; init; }
         public DateTime created_at { get; init; }
         public DateTime? redacted_at { get; init; }
+        public DateTime? retracted_at { get; init; }
     }
 
     private sealed class AttachmentRow

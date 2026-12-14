@@ -18,6 +18,9 @@
     <PackageReference Include="AWSSDK.S3" Version="4.0.104.12" />
     <!-- Discord and Google sign-in (agent-kit, consumed, never copied). -->
     <PackageReference Include="AgentKit.ProviderSignIn" Version="0.1.23" />
+    <!-- The MCP door: its OAuth server (agent-kit, consumed, never copied) and the MCP server SDK. -->
+    <PackageReference Include="AgentKit.McpOAuth" Version="0.1.23" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
   </ItemGroup>
 
   <ItemGroup>
