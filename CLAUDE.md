@@ -39,13 +39,17 @@ Read it before designing anything.
 
 ## Status
 
-Pre-release, **AS0**: charter, decisions, roadmap and a service with its image and CI that answers health and version,
-serves the about page ([specs/about.md](docs/specs/about.md)) and, when turned on, the demo's preview pages
-([specs/demo.md](docs/specs/demo.md)). The ticket engine
-moves here from Echo of Dreams after Echo of Dreams' own support moves onto it (its support cutover)
-([0003](docs/decisions/0003-home-and-engine-import.md)). Milestones and their acceptance criteria:
-[docs/ROADMAP.md](docs/ROADMAP.md). Every record in [docs/decisions/](docs/decisions/README.md) says whether it is
-accepted or proposed, and a proposed one names its default.
+Pre-release, **AS1 in progress**: charter, decisions, roadmap, and the service with its image and CI: health and version,
+the about page ([specs/about.md](docs/specs/about.md)), the demo's preview pages when turned on
+([specs/demo.md](docs/specs/demo.md)), and the **ticket engine**, imported from Echo of Dreams on 2026-12-14 at its tip
+(the owner withdrew the cutover the import was to wait for; [0003](docs/decisions/0003-home-and-engine-import.md)): the
+engine's domain (`AgentSupport.Core`, its schema migrated at boot by AgentKit.Postgres), its wire contract
+(`AgentSupport.Client`) and its routes in `AgentSupport.Api`, renamed so no host product's name is left. The new system
+is finished and tested here on its own first (sign-in and community tenants, the Discord bot, requests, the MCP door);
+Echo of Dreams integrates after, and until it runs the released image its in-tree copy of the engine is frozen, so an
+engine fix lands here first. Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
+in [docs/decisions/](docs/decisions/README.md) says whether it is accepted or proposed, and a proposed one names its
+default.
 
 ## Licence boundary
 

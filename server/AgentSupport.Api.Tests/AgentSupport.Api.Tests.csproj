@@ -3,15 +3,24 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+    <!-- The imported engine tests pass no TestContext cancellation token to every call (xUnit1051, an advisory). -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.12" />
-    <PackageReference Include="xunit.v3" Version="4.0.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\AgentSupport.Api\AgentSupport.Api.csproj" />
+    <ProjectReference Include="..\AgentSupport.Core\AgentSupport.Core.csproj" />
+    <ProjectReference Include="..\AgentSupport.Client\AgentSupport.Client.csproj" />
+  </ItemGroup>
+
+  <!-- The engine's scratch-database fixture, linked rather than copied. -->
+  <ItemGroup>
+    <Compile Include="..\AgentSupport.Core.Tests\Database\SupportDatabaseFixture.cs" Link="Engine\Support\SupportDatabaseFixture.cs" />
   </ItemGroup>
 
 </Project>

@@ -10,6 +10,25 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Sign-in tokens from the trusted issuer: ES256 against its JWKS. -->
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
+    <!-- Microsoft.IdentityModel.Tokens asks for Microsoft.Bcl.Cryptography 10.0.2 (GHSA-jhxf-6qff-p2jg); the fixed version. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <!-- The attachment bucket: presigned POST policies, the seal copy, head and delete on any S3-compatible store. -->
+    <PackageReference Include="AWSSDK.S3" Version="4.0.104.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentSupport.Core\AgentSupport.Core.csproj" />
+    <ProjectReference Include="..\AgentSupport.Client\AgentSupport.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The engine logs through its own seam (AgentSupport.Core.Logging); the web SDK's implicit using would make LogLevel ambiguous. -->
+    <Using Remove="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="AgentSupport.Api.Tests" />
   </ItemGroup>
 

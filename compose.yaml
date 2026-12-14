@@ -27,7 +27,8 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      # Read from AS1, when the service migrates its schema at boot; AS0's hello-world doesn't connect yet.
+      # The service migrates its schema here at boot, before it listens (its login, the image's superuser, takes the
+      # support_runtime role for every serving session).
       DATABASE_URL: postgresql://support:${POSTGRES_PASSWORD:-support-local-only}@postgres:5432/support
       Support__PublicUrl: ${SUPPORT_PUBLIC_URL:-http://localhost:8080}
     ports:

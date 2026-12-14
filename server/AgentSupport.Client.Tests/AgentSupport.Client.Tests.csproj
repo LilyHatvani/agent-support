@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- The imported engine tests pass no TestContext cancellation token to every call (xUnit1051, an advisory). -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <RootNamespace>AgentSupport.Client.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+
+  <!-- The client only: driven against a recording HTTP handler, never a running service. -->
+  <ItemGroup>
+    <ProjectReference Include="..\AgentSupport.Client\AgentSupport.Client.csproj" />
+  </ItemGroup>
+
+</Project>

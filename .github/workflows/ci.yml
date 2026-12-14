@@ -18,8 +18,22 @@ jobs:
     name: build and test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The engine's database tests make a scratch database each on this server (SUPPORT_TEST_PG).
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       DOTNET_NOLOGO: "1"
+      SUPPORT_TEST_PG: Host=localhost;Port=5432;Username=postgres;Password=ci-only;Database=postgres
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
@@ -77,12 +91,15 @@ jobs:
           for s in "${named[@]}"; do hit "$s" || { echo "the patterns miss '$s'"; bad=1; }; done
           for s in "${near_miss[@]}"; do ! hit "$s" || { echo "the patterns flag '$s', an ordinary word"; bad=1; }; done
           exit "$bad"
-      - name: types, routes, columns and tools name no host product (prose and docs/REUSE.md keep provenance)
+      - name: types, routes, columns and tools name no host product (prose, docs/REUSE.md and the 0001 import keep provenance)
         run: |
           # Every tracked file except prose, this workflow (it spells the patterns) and lock files (their base64
           # hashes can spell the short name by chance). File contents first, then the paths themselves.
+          # 0001_import.sql is the engine's schema exactly as imported (docs/decisions/0003): its stored values still carry
+          # the host's name until 0002, in the same commit, renames them; a test checks the migrated catalog for the name.
           scope=(. ':!docs' ':!*.md' ':!.github/workflows/ci.yml' ':!*.lock' ':!*package-lock.json'
-                 ':!*packages.lock.json' ':!*-lock.yaml' ':!*shrinkwrap.json')
+                 ':!*packages.lock.json' ':!*-lock.yaml' ':!*shrinkwrap.json'
+                 ':!server/AgentSupport.Core/Migrations/0001_import.sql')
           set +e
           git grep -nIiE "$NAMES_WORDS" -- "${scope[@]}"; words=$?
           git grep -nIE "$NAMES_IDENTS" -- "${scope[@]}"; idents=$?

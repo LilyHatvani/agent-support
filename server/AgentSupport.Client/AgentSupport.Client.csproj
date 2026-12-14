@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The wire contract of the service routes and the HTTP client a platform's callers use. The BCL only (HttpClient,
+    System.Text.Json): a caller references it without taking the engine.
+  -->
+  <PropertyGroup>
+    <RootNamespace>AgentSupport.Client</RootNamespace>
+  </PropertyGroup>
+
+</Project>

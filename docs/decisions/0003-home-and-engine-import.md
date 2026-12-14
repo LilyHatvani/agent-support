@@ -3,6 +3,12 @@
 Status: **proposed** · default if nobody answers: **A**, below. The direction (one engine, run hosted and self-hosted)
 is the owner's (2026-11-22, [0005](0005-hosted-and-self-hosted.md)); where the code lives is this record.
 
+**Amended 2026-12-14 (the owner's ruling):** no data migration and no cutover window. The new ticket system is built and
+tested here on its own first, its Discord bot included; Echo of Dreams integrates only after that, running in parallel
+with its own tickets, and its existing Discord bot keeps running. So the import didn't wait for a cutover: it was taken
+from Echo of Dreams' engine at its tip on 2026-12-14 (the commit is recorded in [REUSE.md](../REUSE.md)), and the
+engine has been edited only here since.
+
 ## Question
 
 The ticket engine exists: Echo of Dreams built it for its own support and for Discord communities, multi-tenant from
@@ -29,9 +35,9 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
 
 ## How the code moves (AS1)
 
-- **A clean import, not history.** The engine is copied from one pinned commit of Echo of Dreams, taken after its own
-  support has moved onto the engine (its support cutover), renamed into `AgentSupport.*`, and each file's source is
-  recorded in [REUSE.md](../REUSE.md). Echo of Dreams' repository is private, so its history and commit messages never
+- **A clean import, not history.** The engine is copied from one pinned commit of Echo of Dreams (its tip on
+  2026-12-14; first planned for after its support cutover, which the owner withdrew), renamed into `AgentSupport.*`, and
+  each file's source is recorded in [REUSE.md](../REUSE.md). Echo of Dreams' repository is private, so its history and commit messages never
   come here; provenance lives in REUSE.md's commit column. This repository's history starts at the import.
 - **Generic where it was specific.** What named the original host becomes configuration: a trusted issuer (JWKS URL +
   issuer) instead of a fixed one; an `integrated` tenant kind for a tenant whose people and capabilities come from an
@@ -39,15 +45,26 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
   logging library; the product's own migrator. Behaviour stays identical for the existing tenant, and its tests come
   across and pass against the generic names.
 - **One writer during the move.** From the import commit until Echo of Dreams runs the image (AS2), the engine files in
-  Echo of Dreams are frozen, checked by a hash. A fix the engine needs in that window lands here first and is copied
-  back with its commit named.
+  Echo of Dreams are frozen, checked by a hash in its own gate. A fix the engine needs in that window lands here first
+  and is copied back with its commit named.
+- **Done at the import (2026-12-14):** the issuer, the integrated tenant's key, the adapter's URL and the callers' secrets
+  are configuration with no built-in default; the platform's three callers are `platform`, `bot` and `importer`, each
+  with its fixed route set (declaring callers and their route sets in configuration is still to come); the engine logs
+  through a small seam of its own; the boot migration is AgentKit.Postgres's run-once migrator. Still open for AS1: a
+  configurable schema name (the SQL names `support`); adoption by fingerprint; the release image's tag; creating the
+  integrated tenant from its configured key (`0002` removes the seed and nothing creates one yet, so an instance with
+  `SUPPORT_INTEGRATED_TENANT_KEY` set stays not ready until the tenant exists); and the two logins below (today one
+  login migrates and every serving session takes the `support_runtime` role; a pooled connection keeps that role
+  after its reset (`RuntimeRoleTests`), but with a superuser login a session that ran `SET ROLE NONE` would be the
+  superuser, where the source served through a plain runtime login).
 
 ## The schema after the move
 
 - The service migrates its own schema at boot, numbered run-once files, inside a configurable schema name (default
   `support`). The same image runs in its own Postgres (the template) or inside an operator's existing database
   (hosted), with no data move.
-- **Adoption:** migration `0001` is the exact schema at the import commit. On a database that already has that schema
+- **Adoption:** migration `0001` is the exact schema at the import commit (its code as imported; its comments
+  rewritten, which changes no catalog object but the function bodies `0002` replaces anyway). On a database that already has that schema
   at that shape, the migrator checks a fingerprint of the catalog and records `0001` as applied instead of running it.
   A mismatch stops the boot and names the difference; nothing is half-applied.
 - **The rename** of host-specific values to the generic ones is migration `0002`: accept both, update the rows, drop
@@ -62,7 +79,11 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
 - **Roles:** a schema-owner login for migrations and a runtime login limited to the engine's functions. On the template
   both come from Railway's Postgres.
 
-## What this means before the import
+## What the import left
 
-Nothing from the engine is in this repository yet, and nothing goes in before AS1. Until then this repository holds the
-charter, the decisions, the roadmap and the hello-world service that proves the image and CI.
+`0001` still carries the host's stored values (the reserved tenant kind, its seeded row, the adapter's and the import's
+names) because it is the import's shape; CI's name check excepts that one file, and `0002`, in the same commit, renames
+every value, replaces every function and removes the seeded tenant while nothing has used it. A test migrates a fresh
+database and reads the whole catalog for the host's name. Without a cutover, no database holds rows `0002` would have to
+move that anyone has asked to keep: the cutover that would have filled one was withdrawn. `0002` has not been run against
+rows in the old shape, and caller ids already stored in the append-only events keep their old text.
