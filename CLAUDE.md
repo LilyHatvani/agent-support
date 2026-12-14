@@ -50,7 +50,11 @@ Echo of Dreams integrates after, and until it runs the released image its in-tre
 engine fix lands here first. **The standalone core (AS3) is built:** Discord and Google sign-in (AgentKit.ProviderSignIn),
 the setup token's claim, community tenants (one per Discord server) with their owners and staff, the console
 (server-rendered from the demo's markup, [0002](docs/decisions/0002-stack.md#the-console)) and attachments by presigned
-upload; staff by Discord role wait on the bot's member facts (AS4). Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
+upload. **The Ticket Bot (AS4) is built:** the same image with `AGENT_SUPPORT_ROLE=bot` runs its own Discord application
+(`AgentSupport.Discord`): per community the panel, `/ticket`, `/ticket-setup`, a private channel or thread per ticket,
+the relay both ways over the engine's outbox, catch-up after an outage, staff by Discord role reported as member facts,
+and on close a TXT transcript to the log channel and the portal. It talks to the service only through its bot routes;
+it has met only a Discord double so far (a real application waits on the owner). Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
 in [docs/decisions/](docs/decisions/README.md) says whether it is accepted or proposed, and a proposed one names its
 default.
 

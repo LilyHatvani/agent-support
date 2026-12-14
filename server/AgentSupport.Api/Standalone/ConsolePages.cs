@@ -102,7 +102,7 @@ internal static class ConsolePages
     // ===== Home =====
 
     private static async Task<IResult> Home(HttpContext http, IConfiguration c, SupportSessions sessions, SupportAccountStore accounts,
-        SupportCommunityStore communities, ProviderSignInFlow flow, string? error, string? bound)
+        SupportCommunityStore communities, ProviderSignInFlow flow, BotApplicationSetting bot, string? error, string? bound)
     {
         if (await sessions.AuthenticateAsync(http, http.RequestAborted) is not { } session) return ToSignIn(http);
         var me = await accounts.AccountAsync(session.AccountId, http.RequestAborted);
@@ -118,7 +118,17 @@ internal static class ConsolePages
         if (owner)
         {
             var all = await communities.ListAsync(http.RequestAborted);
-            ownerPart = $"""
+            var invite = bot.Id is { } app
+                ? $"""
+                  <div class="card">
+                    <h2>The ticket bot</h2>
+                    <p><a class="button primary" href="{H(BotInviteUrl(app))}" rel="noopener">Invite the bot to a server</a></p>
+                    <p class="meta">You need Manage Server there. The bot asks for only what tickets need. Then, in that server, run
+                    <code>/ticket-setup config</code> to connect it (as you, the desk's owner), and <code>/ticket-panel</code> where members should open tickets.</p>
+                  </div>
+                  """
+                : "<div class=\"card\"><h2>The ticket bot</h2><p class=\"meta\">Not set up: set HELPDESK_BOT_APPLICATION_ID on this service, and the bot service's own variables, to invite it.</p></div>";
+            ownerPart = invite + $"""
                 <div class="card">
                   <h2>This instance's communities</h2>
                   {(all.Count == 0 ? "<p class=\"meta\">None yet: make the first one below.</p>" : "<ul class=\"plain-list\">" + string.Concat(all.Select(x =>
@@ -432,6 +442,11 @@ internal static class ConsolePages
             </div>
             """);
     }
+
+    /// <summary>Discord's invite for this instance's own bot, asking for exactly the permissions its ticket features use.</summary>
+    internal static string BotInviteUrl(ulong applicationId) =>
+        "https://discord.com/oauth2/authorize?client_id=" + applicationId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        + "&scope=bot%20applications.commands&permissions=" + AgentSupport.Discord.DiscordPermissions.Invite.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>What the bot last said about the server: never silent about a problem it can't fix, or about a bot never seen.</summary>
     private static string BotStatus(CommunityRoutes.DiscordBody d)
