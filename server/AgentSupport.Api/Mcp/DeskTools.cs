@@ -258,7 +258,9 @@ public sealed class DeskTools(IHttpContextAccessor http, AgentDesk desk)
         "request_kind_invalid" => "No such request kind here (bug, feature_request, feedback, or one the community added).",
         "assignee_not_staff" => "That person can't take tickets here.",
         "tenant_not_active" => "The community isn't active.",
-        _ => r.Detail is { Length: > 0 } d ? $"Refused: {r.DatabaseCode} ({d})." : $"Refused: {r.DatabaseCode}.",
+        "transition_not_allowed" => "The ticket can't go from its status to that one (open goes in_progress or resolved; waiting comes after in_progress).",
+        "request_status_invalid" => "A request can't take that status here.",
+        _ => AgentRoutes.Sentence(r.DatabaseCode) ?? $"Refused: {r.DatabaseCode}.",
     };
 
     /// <summary>Tool results are text an agent reads, never HTML: no escaping of quotes and apostrophes.</summary>

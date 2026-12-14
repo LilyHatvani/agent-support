@@ -32,7 +32,8 @@ public static class AgentRoutes
     {
         var staff = app.MapGroup(PersonGate.BrowserPrefix + "/tenants/{tenantKey}/staff")
             .ForAudience(SupportAudience.Staff)
-            .AddEndpointFilter(ApiResults.RefusalFilter);
+            .AddEndpointFilter(ApiResults.RefusalFilter)
+            .AddEndpointFilter(SentenceFilter);
         staff.MapPost("/agent/approvals/{number:long}/approve", Approve);
         staff.MapPost("/agent/approvals/{number:long}/decline", Decline);
         staff.MapPost("/agent/replies/{replyId:guid}/stop", Stop);
@@ -42,15 +43,53 @@ public static class AgentRoutes
 
         var me = app.MapGroup(PersonGate.BrowserPrefix + "/tenants/{tenantKey}/me")
             .ForAudience(SupportAudience.Requester)
-            .AddEndpointFilter(ApiResults.RefusalFilter);
+            .AddEndpointFilter(ApiResults.RefusalFilter)
+            .AddEndpointFilter(SentenceFilter);
         me.MapPost("/tickets/{number:long}/person", AskForPerson);
 
-        var community = app.MapGroup("/api/communities/{key}").AddEndpointFilter(StandaloneSignIn.RequireSessionAsync).AddEndpointFilter(ApiResults.RefusalFilter);
+        var community = app.MapGroup("/api/communities/{key}").AddEndpointFilter(StandaloneSignIn.RequireSessionAsync)
+            .AddEndpointFilter(ApiResults.RefusalFilter).AddEndpointFilter(SentenceFilter);
         community.MapPatch("/agents/{connectionId:guid}", SetConnection);
         community.MapDelete("/agents/{connectionId:guid}", Revoke);
         community.MapPut("/agent-settings", SetSettings);
         return app;
     }
+
+    /// <summary>
+    /// The door's refusals in words a person reads: the database's own sentence (its DETAIL) doesn't reach the page, since
+    /// the driver withholds it, so each code the door's functions raise is said here. Anything else passes on unchanged.
+    /// </summary>
+    private static async ValueTask<object?> SentenceFilter(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        try
+        {
+            return await next(context);
+        }
+        catch (SupportRefusalException refusal) when (Sentence(refusal.DatabaseCode) is { } sentence)
+        {
+            return ApiResults.Error(refusal.Status, refusal.Code, sentence);
+        }
+    }
+
+    internal static string? Sentence(string code) => code switch
+    {
+        "full_needs_confirmation" => AgentLevels.FullConfirmation + " Tick the box to confirm.",
+        "level_invalid" => "A level is Propose, Reply or Full.",
+        "hold_invalid" => "The hold is 0 to 600 seconds.",
+        "category_invalid" => "That category isn't this community's.",
+        "requester_wrote_since" => "The requester wrote since the agent asked. Read it first; the page now shows it.",
+        "approval_decided" => "Someone decided this request already.",
+        "already_reversed" => "This was undone already.",
+        "changed_since" => "The ticket changed since the agent's change, so Undo would overwrite someone. Set it by hand.",
+        "reply_delivered" => "It has gone out: retract it instead, which says it may have been read.",
+        "reply_not_sent" => "It never went out: there is nothing to undo.",
+        "not_reversible" => "This can't be undone here.",
+        "not_retractable" => "Only an AI agent's message can be retracted; a person's words are theirs.",
+        "tags_invalid" => "Up to 10 tags, each up to 32 letters, digits, - and _.",
+        "ticket_closed" => "The ticket is closed.",
+        "request_changed_since" => "The request changed since the agent's change, so Undo would overwrite someone. Set it by hand.",
+        _ => null,
+    };
 
     public sealed record DecisionBody(string State, string Action, string? Outcome, long? Ticket, string? Message);
 

@@ -267,7 +267,7 @@ textarea { resize: vertical; }
 /* The MCP door: held replies, approvals, the agents' activity, the AI notice. */
 .held-reply blockquote, .approval blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--border); background: var(--surface-2); white-space: pre-wrap; }
 .approval blockquote.since { border-left-color: var(--warn); }
-.approval { margin-bottom: 12px; }
+.plain-list li.approval { margin-bottom: 12px; padding: 14px 16px; }
 .agent-activity li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .agent-connection { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
 .retract summary { cursor: pointer; color: var(--danger); }
