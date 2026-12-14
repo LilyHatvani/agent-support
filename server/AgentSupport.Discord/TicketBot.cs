@@ -183,10 +183,57 @@ public sealed partial class TicketBot
             return null;
         }
         var community = new Community(guildId, resolution, _support.WithTenant(resolution.TenantKey));
+        var previous = _communities.GetValueOrDefault(guildId);
         _communities[guildId] = community;
+        if (previous is not null && !StaffRoles(previous).SequenceEqual(StaffRoles(community)))
+            await ReapplyStaffRolesAsync(community, StaffRoles(previous), ct);
         if (!resolution.DeliveriesOwned)
             _log.Warning($"Community {resolution.TenantKey}'s Discord messages belong to another bot application; this bot sends none of them.");
         return community;
+    }
+
+    /// <summary>The server's staff roles (support, then admin), as its settings name them.</summary>
+    internal static ulong[] StaffRoles(Community c) => new[] { c.Settings?.SupportRoleId, c.Settings?.AdminRoleId }.OfType<ulong>().Distinct().ToArray();
+
+    /// <summary>
+    /// The staff roles changed (here, or in the console, seen at the next resolve): every live ticket channel lets the new
+    /// roles in and the old ones out, so a ticket's channel never stays open to a role that is no longer staff. A thread
+    /// has no overwrites: a role's members once added to it stay until removed by hand (said in the console).
+    /// </summary>
+    private async Task ReapplyStaffRolesAsync(Community community, IReadOnlyList<ulong> before, CancellationToken ct)
+    {
+        var now = StaffRoles(community);
+        IReadOnlyList<DiscordCatchupChannel> channels;
+        try
+        {
+            channels = await community.Client.CatchupAsync(_options.ApplicationId, ct);
+        }
+        catch (SupportServiceException ex)
+        {
+            _log.Warning($"Couldn't list community {community.Resolution.TenantKey}'s ticket channels to update their staff roles.", ex);
+            return;
+        }
+        foreach (var c in channels.Where(c => c.Status != "closed"))
+        {
+            if (_ticketChannels.TryGetValue(c.ChannelId, out var known) && known.IsThread) continue;
+            try
+            {
+                foreach (var role in now)
+                    await _discord.SetPermissionAsync(c.ChannelId, role, 0,
+                        role == community.Settings?.AdminRoleId ? DiscordPermissions.TicketMember | DiscordPermissions.ManageMessages : DiscordPermissions.TicketMember, 0, ct);
+                foreach (var role in before.Except(now))
+                    await _discord.DeletePermissionAsync(c.ChannelId, role, ct);
+            }
+            catch (DiscordRestException ex) when (ex.UnknownChannel)
+            {
+                // Gone: the catch-up closes its ticket.
+            }
+            catch (Exception ex) when (ex is DiscordRestException or DiscordNoAnswerException)
+            {
+                await ProblemAsync(community.GuildId, "ticket_channels",
+                    "The bot couldn't update a ticket channel's staff roles. Give it Manage Roles (and access to the ticket channels).", ct);
+            }
+        }
     }
 
     private async Task WelcomeServerAsync(BotGuild guild, CancellationToken ct)
@@ -237,7 +284,12 @@ public sealed partial class TicketBot
     /// <summary>A heartbeat for every community, so the console's "last reported" stays current.</summary>
     public async Task HeartbeatAsync(CancellationToken ct)
     {
-        foreach (var guild in _communities.Keys) await ReportStatusAsync(guild, force: true, ct);
+        foreach (var guild in _communities.Keys)
+        {
+            // Re-read the settings too: a change made in the console reaches the bot here at the latest.
+            await ResolveAsync(guild, ct);
+            await ReportStatusAsync(guild, force: true, ct);
+        }
     }
 
     // ===================== member facts =====================

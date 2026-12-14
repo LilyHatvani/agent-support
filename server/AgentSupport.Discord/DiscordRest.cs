@@ -96,6 +96,19 @@ public sealed class DiscordRest
     public Task ModifyChannelAsync(ulong channelId, JsonObject body, CancellationToken ct) =>
         SendAsync(HttpMethod.Patch, $"channels/{Id(channelId)}", body, ct);
 
+    /// <summary>Sets one permission overwrite on a channel (type 0 a role, 1 a member).</summary>
+    public Task SetPermissionAsync(ulong channelId, ulong targetId, int type, ulong allow, ulong deny, CancellationToken ct) =>
+        SendAsync(HttpMethod.Put, $"channels/{Id(channelId)}/permissions/{Id(targetId)}", new JsonObject
+        {
+            ["type"] = type,
+            ["allow"] = allow.ToString(CultureInfo.InvariantCulture),
+            ["deny"] = deny.ToString(CultureInfo.InvariantCulture),
+        }, ct);
+
+    /// <summary>Removes one permission overwrite from a channel.</summary>
+    public Task DeletePermissionAsync(ulong channelId, ulong targetId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Delete, $"channels/{Id(channelId)}/permissions/{Id(targetId)}", null, ct);
+
     /// <summary>Deletes a channel or thread; one Discord says is unknown is already gone (no error).</summary>
     public async Task DeleteChannelAsync(ulong channelId, CancellationToken ct)
     {

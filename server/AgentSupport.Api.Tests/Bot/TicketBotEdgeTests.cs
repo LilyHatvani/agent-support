@@ -185,6 +185,21 @@ public sealed class TicketBotEdgeTests(SupportDatabaseFixture db) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_staff_role_changed_in_the_console_moves_the_live_ticket_channels_to_the_new_role()
+    {
+        var s = await ConnectedAsync();
+        var (channel, _) = await OpenAsync(s, _h.Member(s.Guild, Snowflake(), "Noa"));
+        var newRole = Snowflake();
+        var changed = await s.OwnerWeb.PutAsJsonAsync($"/api/communities/{s.Key}/discord", new { supportRoleId = BotHarness.Id(newRole) }, _ct);
+        Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        // The bot sees the console's change at its next read of the settings (the heartbeat at the latest).
+        await _h.Bot.HeartbeatAsync(_ct);
+        var ids = _h.Discord.Channels[channel].Overwrites.Select(o => o!["id"]!.GetValue<string>()).ToArray();
+        Assert.Contains(BotHarness.Id(newRole), ids);
+        Assert.DoesNotContain(BotHarness.Id(s.SupportRole), ids);
+    }
+
+    [Fact]
     public async Task Only_the_desks_owner_connects_a_server_from_Discord()
     {
         await _h.OwnerAsync(Snowflake());

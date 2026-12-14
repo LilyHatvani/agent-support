@@ -197,6 +197,22 @@ public sealed class FakeDiscordApi : HttpMessageHandler
                 Channels[t.Id] = t;
                 return Ok(ChannelJson(t));
             }
+            case ("PUT", "permissions"):
+            {
+                var target = seg[3];
+                var body = (JsonObject)json!;
+                lock (_gate)
+                {
+                    foreach (var o in channel.Overwrites.Where(o => o!["id"]!.GetValue<string>() == target).ToArray()) channel.Overwrites.Remove(o);
+                    channel.Overwrites.Add(new JsonObject { ["id"] = target, ["type"] = body["type"]!.GetValue<int>(),
+                        ["allow"] = body["allow"]!.GetValue<string>(), ["deny"] = body["deny"]!.GetValue<string>() });
+                }
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+            case ("DELETE", "permissions"):
+                lock (_gate)
+                    foreach (var o in channel.Overwrites.Where(o => o!["id"]!.GetValue<string>() == seg[3]).ToArray()) channel.Overwrites.Remove(o);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
             case ("PUT", "thread-members"):
                 channel.ThreadMembers.Add(ulong.Parse(seg[3], CultureInfo.InvariantCulture));
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
