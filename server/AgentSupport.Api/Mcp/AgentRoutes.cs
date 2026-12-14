@@ -87,6 +87,7 @@ public static class AgentRoutes
         "not_retractable" => "Only an AI agent's message can be retracted; a person's words are theirs.",
         "tags_invalid" => "Up to 10 tags, each up to 32 letters, digits, - and _.",
         "ticket_closed" => "The ticket is closed.",
+        "ticket_redacted" => "The ticket's requester was erased: nothing more goes to them.",
         "request_changed_since" => "The request changed since the agent's change, so Undo would overwrite someone. Set it by hand.",
         _ => null,
     };
@@ -134,6 +135,7 @@ public static class AgentRoutes
                 "ticket_moved" => "The ticket moved to another category since the agent asked, so nothing applied.",
                 "request_moved" => "The request changed since the agent asked, so nothing applied.",
                 "connection_revoked" => "The agent's connection was revoked, so nothing applied.",
+                "connector_left" => "The person who connected the agent no longer manages the community, so nothing applied.",
                 _ => "Something changed since the agent asked, so nothing applied.",
             },
             _ => null,

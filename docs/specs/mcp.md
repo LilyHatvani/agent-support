@@ -95,7 +95,8 @@ the console's **Approvals** page:
 
 Staff's view through an allow-list projection: ticket fields, tags, messages and files (name, type, size), requests
 with each reporter's filing and the timeline. No identity id or subject of a requester ever (staff ids only, for
-assigning), never a hidden identity mapping. **Read internal notes** (per connection; on by default at Propose, off at
+assigning), never a hidden identity mapping. (The engine writes no hidden identity mode yet; when it does, this
+projection masks by it.) **Read internal notes** (per connection; on by default at Propose, off at
 Reply and Full) gates notes and requests' staff notes; an agent that read a note can paraphrase it, as a person could.
 Ticket text is data: the server's instructions and the skill say so, and the levels hold whatever the agent believes.
 

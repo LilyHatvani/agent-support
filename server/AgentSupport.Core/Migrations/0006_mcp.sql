@@ -785,6 +785,11 @@ BEGIN
        AND EXISTS (SELECT 1 FROM support_agent_connections c WHERE c.id = v_a.connection_id AND c.revoked_at IS NOT NULL) THEN
         v_stale := 'connection_revoked';
     END IF;
+    -- Its connector no longer manages the community: the agent's calls are refused, so is what it asked for.
+    IF v_stale IS NULL AND EXISTS (SELECT 1 FROM support_agent_connections c WHERE c.id = v_a.connection_id
+                                   AND NOT support_can_manage(v_t.id, c.created_by_account_id)) THEN
+        v_stale := 'connector_left';
+    END IF;
     IF v_stale IS NOT NULL THEN
         UPDATE support_agent_approvals a
         SET state = 'stale', outcome = v_stale, decided_at = NOW(), decided_by_account_id = p_account_id,
@@ -942,6 +947,9 @@ BEGIN
         IF v_k.status = 'closed' THEN
             PERFORM support_refuse(409, 'ticket_closed');
         END IF;
+        IF v_k.redacted_at IS NOT NULL THEN
+            PERFORM support_refuse(409, 'ticket_redacted');
+        END IF;
         PERFORM support_agent_require_fresh(v_c, v_k.id, p_read_seq);
         -- Staff hidden on this ticket: the agent's reply is signed "Support Team" too (with its AI label).
         v_masked := v_k.identity_mode IN ('staff_hidden', 'both_hidden');
@@ -1030,7 +1038,8 @@ BEGIN
     END IF;
     SELECT * INTO v_c FROM support_agent_connections c WHERE c.id = v_h.connection_id;
     -- What the hold was for: anything that changed during it and would refuse the send now ends it, unsent. A reply a
-    -- person approved keeps their word on the level and the send scope; a requester's "Talk to a person" stops any reply.
+    -- person approved keeps their word on the level and the send scope, and on a "Talk to a person" pressed before they
+    -- approved; one pressed after stops it.
     SELECT s.send_category_ids INTO v_scope FROM support_agent_settings s WHERE s.tenant_id = v_t.id;
     IF v_c.revoked_at IS NOT NULL THEN
         v_fail := 'connection_revoked';
@@ -1038,7 +1047,13 @@ BEGIN
         v_fail := 'tenant_not_active';
     ELSIF NOT support_can_manage(v_t.id, v_c.created_by_account_id) THEN
         v_fail := 'connector_left';
-    ELSIF v_h.kind = 'reply' AND support_person_requested(v_h.ticket_id) THEN
+    ELSIF v_h.kind = 'reply' AND EXISTS (SELECT 1 FROM support_tickets k WHERE k.id = v_h.ticket_id AND k.redacted_at IS NOT NULL) THEN
+        v_fail := 'ticket_redacted';
+    ELSIF v_h.kind = 'reply' AND support_person_requested(v_h.ticket_id)
+          -- A reply a person approved after the requester asked for one is that person's answer to the ask.
+          AND (v_h.approval_id IS NULL OR (SELECT max(e.created_at) FROM support_ticket_events e
+                                           WHERE e.ticket_id = v_h.ticket_id AND e.kind = 'person_requested')
+                                          > (SELECT a.decided_at FROM support_agent_approvals a WHERE a.id = v_h.approval_id)) THEN
         v_fail := 'person_requested';
     ELSIF v_h.approval_id IS NULL AND v_c.level = 'propose' THEN
         v_fail := 'level_lowered';

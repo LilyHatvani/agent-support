@@ -271,6 +271,7 @@ public sealed class AgentDesk(
                 "ticket_closed" => "The ticket closed before anyone decided, so nothing applied.",
                 "ticket_moved" => "The ticket moved to another category before anyone decided, so nothing applied.",
                 "request_moved" => "The request changed before anyone decided, so nothing applied.",
+                "connector_left" => "Whoever connected you no longer manages the community, so nothing applied.",
                 _ => "Something changed before anyone decided, so nothing applied. Read it again if you still want this.",
             },
             _ => "It couldn't be applied: " + a.Outcome,

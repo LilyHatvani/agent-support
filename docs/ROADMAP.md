@@ -269,9 +269,11 @@ Chrome through the console.
       new-ticket page; the bot's panel is AS4's).
 
 **Invariants:**
-- [x] An agent never receives a hidden identity mapping; it can't reveal, erase, hold, export or delete, or change any
-      connection's level, at any level (no such tool: a test enumerates the tools against the policy table and the
-      person-only words; another calls each change at each level).
+- [ ] An agent never receives a hidden identity mapping; it can't reveal, erase, hold, export or delete, or change any
+      connection's level, at any level. *Done but hidden modes:* no tool does any of it (a test enumerates the tools
+      against the policy table and the person-only words; another calls each change at each level), and an agent gets
+      no requester id or subject; but the engine writes no hidden identity mode yet, so the agent's view shows names as
+      staff see them. When a hidden mode becomes writable, the agent's projection (`AgentDesk`) masks by it.
 - [x] An agent's reply can't attach an internal note or a note's file (a reply takes text only); with Read internal
       notes off, no note text is in any tool result (`With_Read_internal_notes_off_…`).
 - [x] Revoking every agent connection leaves every human ticket workflow working (`Revoking_fails_the_next_call_…`).
