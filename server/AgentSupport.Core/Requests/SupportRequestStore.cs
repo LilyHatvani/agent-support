@@ -141,7 +141,12 @@ public sealed record RequestCount(string Kind, string Status, int Count);
 
 /// <summary>What a reporter's list shows of one of their requests: where it lives now, and their own first filing there.</summary>
 public sealed record ReporterRequestSummary(
-    long Number, string Kind, string KindLabel, string KindForm, string Status, string MyTitle, DateTimeOffset FiledAt, DateTimeOffset UpdatedAt);
+    long Number, string Kind, string KindLabel, string KindForm, string Status, string MyTitle, DateTimeOffset FiledAt, DateTimeOffset UpdatedAt,
+    bool AskedSomeoneElse = false)
+{
+    /// <summary>The status as this reporter reads it (<see cref="RequestVocabulary.ReporterLabel"/>).</summary>
+    public string StatusLabel => RequestVocabulary.ReporterLabel(Status, KindForm, AskedSomeoneElse);
+}
 
 public sealed record RequestStatusChange(long Number, string FromStatus, string ToStatus, long? EventId, bool Changed);
 
@@ -312,7 +317,12 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
                 """
                 SELECT * FROM (
                     SELECT DISTINCT ON (r.request_id)
-                           r.number, r.kind, r.kind_label, r.kind_form, r.status, f.title AS my_title, f.filed_at, r.updated_at
+                           r.number, r.kind, r.kind_label, r.kind_form, r.status, f.title AS my_title, f.filed_at, r.updated_at,
+                           -- A question went to another reporter and none to this one: their label is the neutral one.
+                           (EXISTS (SELECT 1 FROM support.vw_support_request_links l WHERE l.request_id = r.request_id)
+                            AND NOT EXISTS (SELECT 1 FROM support.vw_support_request_links l
+                                            WHERE l.request_id = r.request_id AND l.ticket_requester_identity_id = @reporterIdentityId))
+                               AS asked_someone_else
                     FROM support.vw_support_request_filings f
                     JOIN support.vw_support_requests r ON r.request_id = f.request_id
                     WHERE f.tenant_id = @tenantId AND f.reporter_identity_id = @reporterIdentityId
@@ -322,7 +332,7 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
                 LIMIT @limit
                 """, new { tenantId, reporterIdentityId, limit = Math.Clamp(limit, 1, MaxQueuePage) }, tx, cancellationToken: cancellationToken)))
             .Select(r => new ReporterRequestSummary(r.number, r.kind, r.kind_label, r.kind_form, r.status, r.my_title, SupportDb.Utc(r.filed_at),
-                SupportDb.Utc(r.updated_at))).ToArray(), cancellationToken);
+                SupportDb.Utc(r.updated_at), r.asked_someone_else)).ToArray(), cancellationToken);
 
     /// <summary>
     /// The request a reporter's link to <paramref name="number"/> reaches: that request when a filing of theirs is on it, the
@@ -577,6 +587,7 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
         public string my_title { get; init; } = "";
         public DateTime filed_at { get; init; }
         public DateTime updated_at { get; init; }
+        public bool asked_someone_else { get; init; }
     }
 
     private sealed class StatusRow

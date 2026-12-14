@@ -53,7 +53,7 @@ internal static class RequestPages
                   <span class="num">R{r.Number}</span>
                   <span class="subject">{H(r.MyTitle)}</span>
                   <span class="meta">{H(r.KindLabel)}</span>
-                  <span class="badges">{ReporterBadge(r.Status, RequestVocabulary.ReporterLabel(r.Status, r.KindForm))}</span>
+                  <span class="badges">{ReporterBadge(r.Status, r.StatusLabel)}</span>
                   <span class="meta right">{H(ConsolePages.When(WireText.At(r.UpdatedAt)))}</span>
                 </a></li>
                 """);

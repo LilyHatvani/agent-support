@@ -116,7 +116,9 @@ public sealed class StandaloneRequestTests : IClassFixture<SupportDatabaseFixtur
         var aliceList = (await Ok(alice.GetAsync($"{api}/me/requests"))).GetProperty("items");
         var bobList = (await Ok(bob.GetAsync($"{api}/me/requests"))).GetProperty("items");
         Assert.Equal((number, "Save does nothing"), (aliceList[0].GetProperty("number").GetInt64(), aliceList[0].GetProperty("title").GetString()));
-        Assert.Equal((number, "Bob cannot save"), (bobList[0].GetProperty("number").GetInt64(), bobList[0].GetProperty("title").GetString()));
+        Assert.Equal((number, "Bob cannot save", "Being looked at"),
+            (bobList[0].GetProperty("number").GetInt64(), bobList[0].GetProperty("title").GetString(), bobList[0].GetProperty("statusLabel").GetString()));
+        Assert.Equal("We need more from you", aliceList[0].GetProperty("statusLabel").GetString());
 
         // Bob reads only his words and his file, never Alice's, the staff note or the note staff wrote before he arrived;
         // his old number reaches the request his report lives on now.
@@ -139,7 +141,8 @@ public sealed class StandaloneRequestTests : IClassFixture<SupportDatabaseFixtur
         foreach (var reporter in new[] { alice, bob })
         {
             var view = await Ok(reporter.GetAsync($"{api}/me/requests/{number}"));
-            Assert.Equal(("Fixed", "v2.4.0"), (view.GetProperty("statusLabel").GetString(), view.GetProperty("shippedRef").GetString()));
+            Assert.Equal(("Fixed", "v2.4.0", JsonValueKind.Null),
+                (view.GetProperty("statusLabel").GetString(), view.GetProperty("shippedRef").GetString(), view.GetProperty("askTicketNumber").ValueKind));
             Assert.Contains(view.GetProperty("timeline").EnumerateArray(), t => t.GetProperty("kind").GetString() == "shipped" && t.GetProperty("note").GetString() == "Fixed in 2.4.");
         }
     }

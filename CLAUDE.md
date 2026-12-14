@@ -50,7 +50,7 @@ Echo of Dreams integrates after, and until it runs the released image its in-tre
 engine fix lands here first. **The standalone core (AS3) is built:** Discord and Google sign-in (AgentKit.ProviderSignIn),
 the setup token's claim, community tenants (one per Discord server) with their owners and staff, the console
 (server-rendered from the demo's markup, [0002](docs/decisions/0002-stack.md#the-console)) and attachments by presigned
-upload; staff by Discord role wait on the bot's member facts (AS4). Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
+upload; staff by Discord role wait on the bot's member facts (AS4). **Requests (AS4b) are built:** bug reports, feature requests and feedback beside tickets, with their triage queue, merges that keep every reporter, ask the reporter, and a reverse for every staff change. Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
 in [docs/decisions/](docs/decisions/README.md) says whether it is accepted or proposed, and a proposed one names its
 default.
 

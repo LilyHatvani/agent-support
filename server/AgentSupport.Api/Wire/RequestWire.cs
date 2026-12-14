@@ -95,7 +95,7 @@ public static class RequestWire
         WireText.At(v.UpdatedAt));
 
     public static WireMyRequestSummary Mine(ReporterRequestSummary s) => new(
-        s.Number, s.Kind, s.KindLabel, s.Status, RequestVocabulary.ReporterLabel(s.Status, s.KindForm), s.MyTitle, WireText.At(s.FiledAt),
+        s.Number, s.Kind, s.KindLabel, s.Status, s.StatusLabel, s.MyTitle, WireText.At(s.FiledAt),
         WireText.At(s.UpdatedAt));
 
     public static WireStaffRequestSummary Summary(SupportRequestRecord r) => new(

@@ -192,26 +192,45 @@ with preview pages over a sample in code; that part's boxes are in the spec's Ac
 
 The owner (2026-12-12): what Echo of Dreams' support has today, bug and feature requests included, comes with the
 support project. Generic in the engine, nothing of the host: a **request** of a kind the community lists (`bug`,
-`feature_request`, `feedback` by default) beside its tickets.
+`feature_request`, `feedback` by default) beside its tickets. **Built 2026-12-14** (SA3; migration `0005_requests.sql`,
+`AgentSupport.Core.Requests`, `RequestRoutes`, the console's request pages). Driven end to end by
+`scripts/drive-standalone.mjs` (a bug filed with a file, triaged, the reporter asked and answering, a second reporter's
+duplicate merged in, shipped) and through the console in headless Chrome.
 
 **User use cases:**
 - [ ] As a member, I file a bug report, a feature request or feedback from the console, the bot (`/request` or a panel
-      button) or an agent's tool, and follow it under My requests.
-- [ ] As staff, I triage requests in a Requests queue: status, priority, merge a duplicate, and "ask the reporter",
-      which opens a ticket linked to the request.
+      button) or an agent's tool, and follow it under My requests. *Done but the bot and the tool:* the console files
+      (My requests → New request → a kind → its form, files included: 3 / 3) and My requests follows each one; the bot
+      (AS4) and the MCP door (AS5) file through the same `SupportRequestStore.FileAsync` with their own source
+      (`discord`, `agent`).
+- [x] As staff, I triage requests in a Requests queue: status, priority, merge a duplicate, and "ask the reporter",
+      which opens a ticket linked to the request (the desk's **Requests** link: kind and status tabs with counts, Next
+      waiting, the case page; `StandaloneRequestTests`, the drive).
 
 **Behaviour:**
-- [ ] A request moves `new | needs_info | accepted | planned | in_progress | done | declined | duplicate`, with priority,
-      duplicate-of and merge that keeps every reporter, a shipped reference, and an append-only timeline.
-- [ ] A bug carries its fields (affected area, expected, actual, steps, environment, frequency); counts and next-waiting
-      answer for the queue.
+- [x] A request moves `new | needs_info | accepted | planned | in_progress | done | declined | duplicate`, with priority,
+      duplicate-of and merge that keeps every reporter, a shipped reference, and an append-only timeline
+      (`SupportRequestTests`). `duplicate` is set only by a merge, which moves the duplicate's filings to the request that
+      stays.
+- [x] A bug carries its fields (affected area, expected, actual, steps, environment, frequency) and its files; counts and
+      next-waiting answer for the queue. The fields and files are each reporter's own filing's, so a merge never shows one
+      reporter's words to another.
+- [x] Every staff change has a one-click reverse, recorded as a new event: a status, the triage fields, a merge (from
+      either side; the filings and re-pointed duplicates go back), a shipped mark. A reverse is refused when something
+      changed since or it was reversed already. Asking the reporter sends a message: it can be followed up, never unread.
 
 **Invariants:**
-- [ ] A reporter sees their own requests and their public timeline, never a staff note; another community's request is
-      "not found".
+- [x] A reporter sees their own requests and their public timeline, never a staff note; another community's request is
+      "not found" (the reporter's events view has no actor, staff-note or detail column; `StandaloneRequestTests`,
+      `SupportRequestTests`). A reporter merged in reads the request's history from when their filing arrived, and
+      only the reporter a question went to reads "We need more from you".
+- [x] Erasing a person takes their filings' words and files and their notes, and keeps everyone else's
+      (`fn_support_erase_requests`, in the erasure job's transaction).
 
 **Edges:**
-- [ ] Merging into a request that is itself merged resolves to the one it became; a merge never loses a reporter.
+- [x] Merging into a request that is itself merged resolves to the one it became; a merge never loses a reporter.
+- [x] A link to a request merged away reaches the request it lives on now, for a reporter whose filing came from it, and
+      reads "not found" for anyone else.
 
 ## AS5 — the MCP door
 

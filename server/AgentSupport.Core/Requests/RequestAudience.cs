@@ -48,7 +48,9 @@ public static class RequestAudience
 
         var askedMe = links.Where(l => l.TicketRequesterIdentityId == reporterIdentityId).ToArray();
         var askedSomeoneElse = links.Count > 0 && askedMe.Length == 0;
-        var openAsk = askedMe.Where(l => l.TicketStatus is not ("closed" or "resolved")).OrderByDescending(l => l.CreatedAt).FirstOrDefault();
+        // The ticket to answer in, while the request still waits on them: once staff move it on, the question is history.
+        var openAsk = request.Status != RequestVocabulary.NeedsInfo ? null
+            : askedMe.Where(l => l.TicketStatus is not ("closed" or "resolved")).OrderByDescending(l => l.CreatedAt).FirstOrDefault();
 
         // A reporter reads the request's own history from when a filing of theirs arrived on it (filed here, or merged in):
         // what staff told its reporters before that was said to other people.
