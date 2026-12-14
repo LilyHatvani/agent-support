@@ -19,30 +19,37 @@ Step counts are desktop / phone.
 
 ## AS1 — the engine moves in
 
-The ticket engine arrives as a clean import from one pinned Echo of Dreams commit, after Echo of Dreams' support
-cutover ([0003](decisions/0003-home-and-engine-import.md)).
+The ticket engine arrives as a clean import from one pinned Echo of Dreams commit
+([0003](decisions/0003-home-and-engine-import.md)). **Imported 2026-12-14** from its tip (`2ec9a759042e`): the owner
+withdrew the cutover that the import was to wait for, so the new system is built and tested here first and Echo of
+Dreams integrates after (0003's amendment).
 
 **Behaviour:**
-- [ ] `AgentSupport.Core`, `AgentSupport.Api` and `AgentSupport.Client` build here; the engine's tests come across and
-      pass on Postgres 18 in CI.
-- [ ] The image migrates its schema at boot on a stock Postgres, in the configured schema name.
+- [x] `AgentSupport.Core`, `AgentSupport.Api` and `AgentSupport.Client` build here; the engine's tests come across and
+      pass on Postgres 18 in CI (all 290 imported tests, beside the service's own; CI's test job runs a Postgres 18
+      service).
+- [ ] The image migrates its schema at boot on a stock Postgres, in the configured schema name. *Done but the schema
+      name:* the boot migration runs on a stock Postgres 18 (CI's image job, `BootMigrationTests`); the SQL still names
+      `support`.
 - [ ] On a database already holding the engine's schema at the import shape, the migrator adopts it without running
       `0001`; on a different shape it refuses to boot and names the difference.
-- [ ] Sign-in tokens from a configured trusted issuer (JWKS URL + issuer) are accepted; none is accepted from an issuer
-      that isn't configured.
+- [x] Sign-in tokens from a configured trusted issuer (JWKS URL + issuer) are accepted; none is accepted from an issuer
+      that isn't configured (`TrustedIssuerTests`, the engine's `TokenGateTests`).
 - [ ] A release workflow publishes a tagged image: a `vX.Y.Z` tag builds and pushes
       `ghcr.io/lilyhatvani/agent-support:X.Y.Z`, the version comes from the tag, and `/version` on that image names the
       version and the tagged commit ([0004](decisions/0004-release-and-licence.md#history-and-releases)).
 
 **Invariants:**
-- [ ] No host product's name in a public type, route, column or tool; CI fails on one (provenance in REUSE.md excepted).
-- [ ] Beside CI's text check, a test walks the public surface (exported types, mapped route patterns, the column names
+- [x] No host product's name in a public type, route, column or tool; CI fails on one (provenance in REUSE.md and the
+      import's `0001` excepted).
+- [x] Beside CI's text check, a test walks the public surface (exported types, mapped route patterns, the column names
       in the migration files, and MCP tool names once there are any) and fails on a host product's name. Its endpoint
-      enumerator is the one any later test that walks every route reuses.
-- [ ] Migrations `0001` and `0002` arrive in the same commit; no build of this repository, published or from source,
+      enumerator is the one any later test that walks every route reuses (`BootMigrationTests`: the columns are read
+      from the migrated catalog, with every function body, constraint, index, comment and row; it reads CI's patterns).
+- [x] Migrations `0001` and `0002` arrive in the same commit; no build of this repository, published or from source,
       carries one without the other ([0003](decisions/0003-home-and-engine-import.md#the-schema-after-the-move)).
-- [ ] No credential, private URL or private database name in the repository.
-- [ ] The repository's history has no commit from Echo of Dreams' history; every imported file has a REUSE.md row
+- [x] No credential, private URL or private database name in the repository.
+- [x] The repository's history has no commit from Echo of Dreams' history; every imported file has a REUSE.md row
       with its source commit.
 
 **Edges:**
@@ -162,6 +169,31 @@ with preview pages over a sample in code; that part's boxes are in the spec's Ac
 **Edges:**
 - [ ] The bot offline: the web desk keeps working, the panel's failure links the portal, and on return catch-up records
       every message posted while it was away, once.
+
+## AS4b — requests: bug reports, feature requests, feedback
+
+The owner (2026-12-12): what Echo of Dreams' support has today, bug and feature requests included, comes with the
+support project. Generic in the engine, nothing of the host: a **request** of a kind the community lists (`bug`,
+`feature_request`, `feedback` by default) beside its tickets.
+
+**User use cases:**
+- [ ] As a member, I file a bug report, a feature request or feedback from the console, the bot (`/request` or a panel
+      button) or an agent's tool, and follow it under My requests.
+- [ ] As staff, I triage requests in a Requests queue: status, priority, merge a duplicate, and "ask the reporter",
+      which opens a ticket linked to the request.
+
+**Behaviour:**
+- [ ] A request moves `new | needs_info | accepted | planned | in_progress | done | declined | duplicate`, with priority,
+      duplicate-of and merge that keeps every reporter, a shipped reference, and an append-only timeline.
+- [ ] A bug carries its fields (affected area, expected, actual, steps, environment, frequency); counts and next-waiting
+      answer for the queue.
+
+**Invariants:**
+- [ ] A reporter sees their own requests and their public timeline, never a staff note; another community's request is
+      "not found".
+
+**Edges:**
+- [ ] Merging into a request that is itself merged resolves to the one it became; a merge never loses a reporter.
 
 ## AS5 — the MCP door
 

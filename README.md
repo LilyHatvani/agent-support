@@ -19,9 +19,10 @@ answer with one click ([decision 0001](docs/decisions/0001-agent-levels.md)).
 - **The server never calls a model.** Your agent comes to it over MCP. No AI bill from us, no model you didn't choose.
 - **Hosted or self-hosted, one image.** Postgres, an S3-compatible bucket, and a Discord bot from the same image.
 
-**Status: pre-release.** This repository holds the charter, the decisions, the roadmap and a hello-world service with
-its image and CI. The ticket engine moves here from Echo of Dreams after its support cutover, when Echo of Dreams' own
-support runs on it ([0003](docs/decisions/0003-home-and-engine-import.md), [roadmap](docs/ROADMAP.md)).
+**Status: pre-release.** The ticket engine has moved here from Echo of Dreams (2026-12-14,
+[0003](docs/decisions/0003-home-and-engine-import.md)): its domain, schema and routes build and test in this repository.
+Sign-in, community tenants, the console, the Discord bot and the MCP door come next ([roadmap](docs/ROADMAP.md)); until
+then there is nothing here to run as a help desk.
 
 ## Hosted or self-hosted
 
