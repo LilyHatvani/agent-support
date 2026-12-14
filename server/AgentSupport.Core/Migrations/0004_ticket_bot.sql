@@ -138,10 +138,35 @@ SELECT
     b.channel_id,
     k.status,
     (SELECT max(m.discord_message_id) FROM support.support_messages m
-     WHERE m.tenant_id = b.tenant_id AND m.ticket_id = b.ticket_id AND m.discord_message_id IS NOT NULL) AS last_discord_message_id
+     WHERE m.tenant_id = b.tenant_id AND m.ticket_id = b.ticket_id AND m.discord_message_id IS NOT NULL) AS last_discord_message_id,
+    -- On a community the requester is an account; its Discord login is who keeps a thread when staff are taken out of it.
+    (SELECT l.provider_account_id FROM support.support_account_logins l
+     WHERE l.provider = 'discord' AND l.account_id::text = i.subject LIMIT 1) AS requester_discord_user_id
 FROM support.support_transport_bindings b
 JOIN support.support_tickets k ON k.id = b.ticket_id
+JOIN support.support_identities i ON i.id = k.requester_identity_id
 WHERE b.unbound_at IS NULL
   AND b.tenant_id = NULLIF(current_setting('support.tenant_id', true), '')::uuid;
+
+-- ----------------------------------------------------------------------------
+-- Staff roles changed from Discord: logged as the console's change is (0003's staff_roles_set), with who did it
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION support.fn_support_log_discord_staff_roles(
+    p_tenant_id UUID, p_actor UUID, p_support_role_id BIGINT, p_admin_role_id BIGINT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = support, pg_temp
+AS $$
+DECLARE
+    v_t support_tenants := support_tenant_row(p_tenant_id, 'any');
+BEGIN
+    IF v_t.kind <> 'community' OR NOT EXISTS (SELECT 1 FROM support_accounts a WHERE a.id = p_actor) THEN
+        PERFORM support_refuse(404, 'not_found');
+    END IF;
+    PERFORM support_admin_event(v_t.id, 'staff_roles_set', p_actor, NULL, jsonb_build_object(
+        'support_role_id', p_support_role_id::text, 'admin_role_id', p_admin_role_id::text, 'via', 'discord'));
+END;
+$$;
 
 RESET ROLE;

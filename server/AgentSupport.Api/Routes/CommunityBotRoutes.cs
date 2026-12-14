@@ -134,7 +134,7 @@ public static class CommunityBotRoutes
         var channels = await botStore.CatchupAsync(service.Tenant.Id, app, http.RequestAborted);
         return ApiResults.Ok<IReadOnlyList<DiscordCatchupChannel>>(channels
             .Where(c => service.Tenant.Kind != SupportTenantKind.Community || c.GuildId == service.Tenant.GuildId)
-            .Select(c => new DiscordCatchupChannel(c.Number, c.ChannelId, c.Status, c.LastDiscordMessageId)).ToArray());
+            .Select(c => new DiscordCatchupChannel(c.Number, c.ChannelId, c.Status, c.LastDiscordMessageId, c.RequesterDiscordUserId)).ToArray());
     }
 
     /// <summary>

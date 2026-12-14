@@ -27,10 +27,10 @@ public sealed record DiscordStaffFacts(ulong GuildId, bool IsAdministrator, IRea
 public sealed record DiscordStaffRoles(ulong GuildId, ulong? AdminRoleId, ulong? SupportRoleId);
 
 /// <summary>
-/// on the Discord transport, staff are the
-/// server's Administrator permission or the support / admin role configured for that server, today's rule
-///. The web inbox stays Tickets-only; this rule never grants a
-/// web capability.
+/// On the Discord transport, staff are the server's Administrator permission or the support / admin role configured for
+/// that server (D-12). On the integrated tenant the web inbox stays its adapter's; on a community tenant this same rule,
+/// over the member facts the bot reported, IS the web desk's staff rule (<c>CommunityCapabilities</c>): so who may change
+/// the staff roles, from the console or from Discord, is guarded and logged.
 /// </summary>
 public static class DiscordStaffRule
 {

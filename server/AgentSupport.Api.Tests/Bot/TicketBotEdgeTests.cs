@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentSupport.Api.Tests.Standalone;
 using AgentSupport.Client;
@@ -328,6 +329,135 @@ public sealed class TicketBotEdgeTests(SupportDatabaseFixture db) : IClassFixtur
         }, "https://desk.test/c/k/tickets/4");
         Assert.Equal(TicketText.MaxContent, masked.Length);
         Assert.EndsWith("https://desk.test/c/k/tickets/4)", masked);
+    }
+
+    [Fact]
+    public async Task Only_the_servers_Administrators_change_the_staff_roles_from_Discord_and_it_is_logged()
+    {
+        var s = await ConnectedAsync();
+        var modId = Snowflake();
+        var mod = _h.Member(s.Guild, modId, "Mod", false, s.SupportRole);
+        var everyRole = Snowflake();
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, s.Panel, mod, TicketCommands.Setup, "config",
+            options: new() { ["admin-role"] = new BotOption(Id: everyRole) }), _ct);
+        Assert.Equal("Only the server's Administrators change which roles are staff.", _h.LastAnswer());
+        var settings = await Json(await s.OwnerWeb.GetAsync($"/api/communities/{s.Key}/discord", _ct));
+        Assert.Equal(JsonValueKind.Null, settings.GetProperty("adminRoleId").ValueKind);
+        // A staffer still changes what isn't who is staff.
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, s.Panel, mod, TicketCommands.Setup, "config",
+            options: new() { ["welcome-message"] = new BotOption("Hi from the mods.") }), _ct);
+        Assert.StartsWith("Saved.", _h.LastAnswer());
+
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, s.Panel, s.Owner, TicketCommands.Setup, "config",
+            options: new() { ["admin-role"] = new BotOption(Id: everyRole) }), _ct);
+        Assert.StartsWith("Saved.", _h.LastAnswer());
+        var logged = await db.ScalarAsync<long>(
+            "SELECT count(*) FROM support.support_admin_events WHERE kind = 'staff_roles_set' AND detail->>'via' = 'discord' AND detail->>'admin_role_id' = @r",
+            ("r", BotHarness.Id(everyRole)));
+        Assert.Equal(1, logged);
+        // @everyone (the server's own id) is never a staff role, from Discord or the console.
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, s.Panel, s.Owner, TicketCommands.Setup, "config",
+            options: new() { ["support-role"] = new BotOption(Id: s.Guild) }), _ct);
+        Assert.Contains("@everyone", _h.LastAnswer());
+        var viaConsole = await s.OwnerWeb.PutAsJsonAsync($"/api/communities/{s.Key}/discord", new { supportRoleId = BotHarness.Id(s.Guild) }, _ct);
+        Assert.Equal(HttpStatusCode.BadRequest, viaConsole.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_log_channel_in_another_server_gets_nothing_and_the_console_says_why()
+    {
+        var a = await ConnectedAsync();
+        var b = await ConnectedAsync();
+        var bChannel = _h.Discord.AddChannel(b.Guild, name: "b-private");
+        var set = await a.OwnerWeb.PutAsJsonAsync($"/api/communities/{a.Key}/discord", new { logChannelId = BotHarness.Id(bChannel.Id) }, _ct);
+        Assert.Equal(HttpStatusCode.NoContent, set.StatusCode);
+        var member = _h.Member(a.Guild, Snowflake(), "Pia");
+        var (channel, _) = await OpenAsync(a, member);
+        await _h.Bot.OnInteractionAsync(_h.Command(a.Guild, channel, member, TicketCommands.Ticket, "close"), _ct);
+        Assert.Empty(_h.Discord.In(bChannel.Id));
+        var discord = await Json(await a.OwnerWeb.GetAsync($"/api/communities/{a.Key}/discord", _ct));
+        Assert.Contains(discord.GetProperty("problems").EnumerateArray(), p => p.GetProperty("code").GetString() == "log_channel");
+    }
+
+    [Fact]
+    public async Task A_staffer_who_loses_the_role_leaves_every_ticket_thread_but_their_own()
+    {
+        var s = await ConnectedAsync(mode: "thread");
+        var staffId = Snowflake();
+        _h.Member(s.Guild, staffId, "Sol", false, s.SupportRole);
+        var (thread, _) = await OpenAsync(s, _h.Member(s.Guild, Snowflake(), "Uma"));
+        var (own, _) = await OpenAsync(s, _h.Member(s.Guild, staffId, "Sol", false, s.SupportRole), "My own question");
+        // Staff join a thread from its welcome's mention; here as Discord would have added them.
+        _h.Discord.Channels[thread].ThreadMembers.Add(staffId);
+        await _h.Bot.OnMemberChangedAsync(s.Guild, staffId, [], _ct);
+        Assert.DoesNotContain(staffId, _h.Discord.Channels[thread].ThreadMembers);
+        Assert.Contains(staffId, _h.Discord.Channels[own].ThreadMembers);
+    }
+
+    [Fact]
+    public async Task A_member_change_the_desk_missed_during_a_restart_is_sent_again()
+    {
+        var s = await ConnectedAsync();
+        var staffId = Snowflake();
+        _h.Member(s.Guild, staffId, "Sol", false, s.SupportRole);
+        var web = await _h.Host.SignedInAsync(BotHarness.Id(staffId), "Sol");
+        await _h.Bot.OnMemberChangedAsync(s.Guild, staffId, [s.SupportRole], _ct);
+        Assert.True((await Json(await web.GetAsync($"/api/communities/{s.Key}", _ct))).GetProperty("me").GetProperty("canAct").GetBoolean());
+
+        _h.ServiceOutage.FailPathsContaining = "/members/facts";
+        await _h.Bot.OnMemberChangedAsync(s.Guild, staffId, [], _ct);
+        Assert.True((await Json(await web.GetAsync($"/api/communities/{s.Key}", _ct))).GetProperty("me").GetProperty("canAct").GetBoolean());
+        _h.ServiceOutage.FailPathsContaining = null;
+        await _h.Bot.RelayOnceAsync(_ct);
+        Assert.False((await Json(await web.GetAsync($"/api/communities/{s.Key}", _ct))).GetProperty("me").GetProperty("canAct").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_new_server_owner_takes_the_Administrator_standing_and_the_old_one_loses_it()
+    {
+        var s = await ConnectedAsync();
+        var newOwnerId = Snowflake();
+        _h.Member(s.Guild, newOwnerId, "Heir");
+        // The old owner holds no Administrator role of their own: their standing was the ownership.
+        _h.Discord.Members[s.Guild][s.Owner.UserId] = ("Owner", []);
+        await _h.Bot.OnGuildUpdatedAsync(new BotGuild(s.Guild, "Guild", newOwnerId, null), _ct);
+        var admin = await db.ScalarAsync<bool?>(
+            "SELECT m.discord_admin FROM support.support_community_members m JOIN support.support_account_logins l ON l.account_id = m.account_id " +
+            "WHERE l.provider = 'discord' AND l.provider_account_id = @u", ("u", BotHarness.Id(s.Owner.UserId)));
+        Assert.False(admin);
+    }
+
+    [Fact]
+    public async Task Thread_mode_opens_a_private_channel_instead_where_someone_not_staff_can_manage_threads()
+    {
+        var s = await ConnectedAsync(mode: "thread");
+        var mods = Snowflake();
+        _h.Discord.Roles[s.Guild][mods] = DiscordPermissions.ManageThreads | DiscordPermissions.ViewChannel;
+        var (channel, _) = await OpenAsync(s, _h.Member(s.Guild, Snowflake(), "Vi"));
+        Assert.Equal(DiscordChannelTypes.GuildText, _h.Discord.Channels[channel].Type);
+        Assert.Contains(_h.Discord.Channels[channel].Overwrites, o => o!["id"]!.GetValue<string>() == BotHarness.Id(s.SupportRole));
+        var discord = await Json(await s.OwnerWeb.GetAsync($"/api/communities/{s.Key}/discord", _ct));
+        Assert.Contains(discord.GetProperty("problems").EnumerateArray(), p => p.GetProperty("code").GetString() == "thread_visibility");
+
+        // Taken from them in that channel: threads again, and the console's note goes.
+        _h.Discord.Channels[s.Panel].Overwrites.Add(new JsonObject { ["id"] = BotHarness.Id(mods), ["type"] = 0, ["allow"] = "0",
+            ["deny"] = DiscordPermissions.ManageThreads.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        var (thread, _) = await OpenAsync(s, _h.Member(s.Guild, Snowflake(), "Wen"), "Another one");
+        Assert.Equal(DiscordChannelTypes.PrivateThread, _h.Discord.Channels[thread].Type);
+    }
+
+    [Fact]
+    public async Task A_mention_in_a_relayed_reply_is_text_that_adds_or_pings_nobody()
+    {
+        var s = await ConnectedAsync();
+        var (channel, number) = await OpenAsync(s, _h.Member(s.Guild, Snowflake(), "Xu"));
+        var reply = await s.OwnerWeb.PostAsJsonAsync($"/api/helpdesk/tenants/{s.Key}/staff/tickets/{number}/messages",
+            new { content = "Ask <@123456789012345678> or <@&42>.", visibility = "public", clientMessageId = Guid.NewGuid().ToString("N") }, _ct);
+        Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+        Assert.Equal(1, await _h.Bot.RelayOnceAsync(_ct));
+        var relayed = _h.Discord.In(channel).Last(m => m.AuthorBot);
+        Assert.DoesNotContain("<@", relayed.Content, StringComparison.Ordinal);
+        Assert.Contains("123456789012345678", relayed.Content);
     }
 
     private static async Task AssertNotFound(Func<Task> call)

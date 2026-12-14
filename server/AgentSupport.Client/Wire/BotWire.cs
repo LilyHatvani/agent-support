@@ -314,7 +314,7 @@ public sealed record DiscordGuildCommunityRequest(ulong ApplicationId, string Na
 public sealed record DiscordGuildCommunityResponse(bool Created, DiscordGuildResolution Community);
 
 /// <summary><c>GET discord/catchup</c>: a live ticket channel and the newest Discord message Support captured from it.</summary>
-public sealed record DiscordCatchupChannel(long Number, ulong ChannelId, string Status, ulong? LastDiscordMessageId);
+public sealed record DiscordCatchupChannel(long Number, ulong ChannelId, string Status, ulong? LastDiscordMessageId, ulong? RequesterDiscordUserId = null);
 
 /// <summary>What the bot saw of one member: <see cref="Present"/> false when they left the server (no standing there).</summary>
 public sealed record DiscordMemberFact(ulong UserId, bool IsAdministrator, IReadOnlyList<ulong> RoleIds, bool Present = true);

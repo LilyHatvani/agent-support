@@ -12,7 +12,7 @@ public sealed record DiscordProblem(string Code, string? Detail);
 public sealed record DiscordBotStatus(DateTimeOffset SeenAt, IReadOnlyList<DiscordProblem> Problems);
 
 /// <summary>A live channel binding and the newest Discord message captured from it (<c>support.vw_support_discord_catchup</c>).</summary>
-public sealed record DiscordCatchupBinding(long Number, ulong GuildId, ulong ChannelId, string Status, ulong? LastDiscordMessageId);
+public sealed record DiscordCatchupBinding(long Number, ulong GuildId, ulong ChannelId, string Status, ulong? LastDiscordMessageId, ulong? RequesterDiscordUserId = null);
 
 /// <summary>
 /// The standalone Ticket Bot's half in the schema (<c>0004_ticket_bot.sql</c>): a server's ticket mode, the bot's status
@@ -59,11 +59,12 @@ public sealed class SupportDiscordBotStore(NpgsqlDataSource dataSource)
         SupportDb.ReadAsync<IReadOnlyList<DiscordCatchupBinding>>(dataSource, tenantId, async (connection, transaction) =>
         {
             var rows = await connection.QueryAsync<CatchupRow>(new CommandDefinition(
-                "SELECT number, guild_id, channel_id, status, last_discord_message_id FROM support.vw_support_discord_catchup " +
+                "SELECT number, guild_id, channel_id, status, last_discord_message_id, requester_discord_user_id FROM support.vw_support_discord_catchup " +
                 "WHERE tenant_id = @tenant AND application_id = @app ORDER BY number",
                 new { tenant = tenantId, app = unchecked((long)applicationId) }, transaction, cancellationToken: cancellationToken));
             return rows.Select(r => new DiscordCatchupBinding(r.number, unchecked((ulong)r.guild_id), unchecked((ulong)r.channel_id), r.status,
-                r.last_discord_message_id is { } m ? unchecked((ulong)m) : null)).ToArray();
+                r.last_discord_message_id is { } m ? unchecked((ulong)m) : null,
+                ulong.TryParse(r.requester_discord_user_id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var u) ? u : null)).ToArray();
         }, cancellationToken);
 
     /// <summary>The application the tenant's Discord deliveries belong to, or null when none is set.</summary>
@@ -92,6 +93,14 @@ public sealed class SupportDiscordBotStore(NpgsqlDataSource dataSource)
             return false;
         }
     }
+
+    /// <summary>A staff-role change made from Discord, in the admin log as the console's is.</summary>
+    public Task LogStaffRolesAsync(Guid tenantId, Guid actorAccountId, ulong? supportRoleId, ulong? adminRoleId, CancellationToken cancellationToken) =>
+        SupportDb.WriteAsync(dataSource, tenantId, (connection, transaction) =>
+            connection.ExecuteAsync(new CommandDefinition(
+                "SELECT support.fn_support_log_discord_staff_roles(@tenant, @actor, @support, @admin)",
+                new { tenant = tenantId, actor = actorAccountId, support = SupportDb.ToDb(supportRoleId), admin = SupportDb.ToDb(adminRoleId) },
+                transaction, cancellationToken: cancellationToken)), cancellationToken);
 
     /// <summary>The account a Discord user signed in or was met as, or null: a lookup that never makes one.</summary>
     public async Task<Guid?> DiscordAccountAsync(ulong discordUserId, CancellationToken cancellationToken)
@@ -141,6 +150,7 @@ public sealed class SupportDiscordBotStore(NpgsqlDataSource dataSource)
         public long channel_id { get; init; }
         public string status { get; init; } = "";
         public long? last_discord_message_id { get; init; }
+        public string? requester_discord_user_id { get; init; }
     }
 #pragma warning restore IDE1006
 }

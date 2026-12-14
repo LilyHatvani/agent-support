@@ -335,6 +335,7 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             // The Ticket Bot (0004_ticket_bot.sql).
             "fn_support_set_discord_ticket_mode(p_tenant_id uuid, p_application_id bigint, p_guild_id bigint, p_mode text)",
             "fn_support_report_discord_status(p_tenant_id uuid, p_application_id bigint, p_guild_id bigint, p_problems jsonb)",
+            "fn_support_log_discord_staff_roles(p_tenant_id uuid, p_actor uuid, p_support_role_id bigint, p_admin_role_id bigint)",
         ];
 
         var actual = (await db.RuntimeRowsAsync(

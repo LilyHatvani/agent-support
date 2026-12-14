@@ -269,7 +269,7 @@ public sealed partial class TicketBot
         var staffRoles = new[] { settings?.SupportRoleId, settings?.AdminRoleId }.OfType<ulong>().Distinct().ToArray();
 
         ulong channel;
-        bool thread = community.Threads;
+        bool thread = community.Threads && await ThreadsArePrivateAsync(community, i.ChannelId, ct);
         try
         {
             channel = thread
@@ -328,6 +328,48 @@ public sealed partial class TicketBot
         await LogAsync(community, TicketText.Log("Ticket opened",
             $"**#{ticket.Number}** · {TicketText.Escape(subject)}\nOpened by <@{DiscordRest.Id(i.Member.UserId)}> in <#{DiscordRest.Id(channel)}>", TicketText.Green), null, ct);
         return $"Your ticket **#{ticket.Number}** is open: <#{DiscordRest.Id(channel)}>";
+    }
+
+    /// <summary>
+    /// Whether a private thread under <paramref name="parent"/> would be seen only by its members, staff and Administrators.
+    /// Discord shows every private thread to whoever has Manage Threads in its channel: when someone else does (a role that
+    /// isn't staff, or @everyone, or a member's own overwrite), the ticket gets a private channel instead, and the console
+    /// says why, so a ticket is never opened where others can read it.
+    /// </summary>
+    internal async Task<bool> ThreadsArePrivateAsync(Community community, ulong parent, CancellationToken ct)
+    {
+        try
+        {
+            var channel = await _discord.GetChannelAsync(parent, ct);
+            var roles = await _discord.RolesAsync(community.GuildId, ct);
+            var staff = StaffRoles(community).ToHashSet();
+            var everyone = roles.GetValueOrDefault(community.GuildId);
+            var overwrites = channel?.Overwrites ?? [];
+            var everyoneOverwrite = overwrites.FirstOrDefault(o => o.Type == 0 && o.Id == community.GuildId);
+            ulong Effective(ulong rolePermissions, ulong roleId)
+            {
+                var bits = everyone | rolePermissions;
+                if ((bits & DiscordPermissions.Administrator) != 0) return ulong.MaxValue;
+                bits = (bits & ~everyoneOverwrite.Deny) | everyoneOverwrite.Allow;
+                if (roleId != community.GuildId && overwrites.FirstOrDefault(o => o.Type == 0 && o.Id == roleId) is { Id: > 0 } own)
+                    bits = (bits & ~own.Deny) | own.Allow;
+                return bits;
+            }
+            const ulong reads = DiscordPermissions.ManageThreads | DiscordPermissions.ViewChannel;
+            var exposed = roles.Any(r => !staff.Contains(r.Key) && (r.Value & DiscordPermissions.Administrator) == 0
+                                         && (Effective(r.Value, r.Key) & reads) == reads)
+                          || overwrites.Any(o => o.Type == 1 && o.Id != _options.BotUserId && (o.Allow & DiscordPermissions.ManageThreads) != 0);
+            await ProblemAsync(community.GuildId, "thread_visibility", exposed
+                ? "Someone who isn't staff can manage threads where the panel is, and could read every ticket thread there, so tickets there are private channels instead. Take Manage Threads from them in that channel, or use channels."
+                : null, ct);
+            return !exposed;
+        }
+        catch (Exception ex) when (ex is DiscordRestException or DiscordNoAnswerException)
+        {
+            // Unknown: a private channel, whose overwrites the bot writes itself.
+            _log.Info($"Couldn't check who sees threads in {parent}: {ex.Message}");
+            return false;
+        }
     }
 
     private async Task<ulong> CreateTicketChannelAsync(Community community, ulong requester, string subject, IReadOnlyList<ulong> staffRoles, CancellationToken ct)
@@ -458,12 +500,13 @@ public sealed partial class TicketBot
             return $"Ticket **#{number}** is open again. It has no Discord member to give a channel to, so it continues on the web desk.";
         var staffRoles = new[] { community.Settings?.SupportRoleId, community.Settings?.AdminRoleId }.OfType<ulong>().Distinct().ToArray();
         ulong channel;
+        var thread = community.Threads && await ThreadsArePrivateAsync(community, i.ChannelId, ct);
         try
         {
-            channel = community.Threads
+            channel = thread
                 ? await _discord.CreatePrivateThreadAsync(i.ChannelId, TicketText.Cut("ticket " + ticket.Subject, 100), ct)
                 : await CreateTicketChannelAsync(community, requester, ticket.Subject, staffRoles, ct);
-            if (community.Threads) await _discord.AddThreadMemberAsync(channel, requester, ct);
+            if (thread) await _discord.AddThreadMemberAsync(channel, requester, ct);
             await community.Client.ActOnDiscordTicketAsync(number,
                 new DiscordTicketActionRequest(null, "bind", Facts(i.GuildId, i.Member), ChannelId: channel), ct);
         }
@@ -472,9 +515,9 @@ public sealed partial class TicketBot
             _log.Warning($"Reopened ticket #{number} got no channel.", ex);
             return $"Ticket **#{number}** is open again, but its channel couldn't be made; it continues on the web desk.";
         }
-        _ticketChannels[channel] = new TicketChannel(i.GuildId, number, community.Threads);
+        _ticketChannels[channel] = new TicketChannel(i.GuildId, number, thread);
         await _discord.SendMessageAsync(channel, TicketText.Welcome(number, ticket.Subject, null, "This ticket is open again.",
-            community.TicketUrl(number), requester, community.Threads ? staffRoles : []), null, ct);
+            community.TicketUrl(number), requester, thread ? staffRoles : []), null, ct);
         await LogAsync(community, TicketText.Log("Ticket reopened", $"**#{number}** · reopened by <@{DiscordRest.Id(i.Member.UserId)}>", TicketText.Gold), null, ct);
         return $"Ticket **#{number}** is open again: <#{DiscordRest.Id(channel)}>";
     }
@@ -556,7 +599,7 @@ public sealed partial class TicketBot
         }
         catch (SupportServiceException refused)
         {
-            await AnswerAsync(i, refused.Status == 403 ? "Only staff can set up tickets here." : Refusal(refused), ct);
+            await AnswerAsync(i, refused is { Status: 403, Code: "missing_capability" } ? "Only staff can set up tickets here." : Refusal(refused), ct);
         }
     }
 

@@ -503,7 +503,7 @@ public static class BotRoutes
     }
 
     private static async Task<IResult> PutSettings(HttpContext http, ISupportTransportStore transport, BotApplicationSetting bot, BotActors actors,
-        SupportDiscordBotStore botStore)
+        SupportDiscordBotStore botStore, SupportAccountStore accounts)
     {
         var service = http.Service();
         var request = await ServiceBodies.ReadAsync<DiscordSettingsPutRequest>(http.Request);
@@ -515,6 +515,18 @@ public static class BotRoutes
         var s = request.Settings;
         if (!DiscordTicketModes.IsMode(s.TicketMode)) throw new BadBodyException("'ticketMode' is channel or thread.");
         if (s.WelcomeMessage is { Length: > 2000 }) throw new BadBodyException("'welcomeMessage' is at most 2000 characters.");
+        // @everyone's role id is the server's own: as a staff role it would make every member staff, on the web desk too.
+        if (s.SupportRoleId == s.GuildId || s.AdminRoleId == s.GuildId) throw new BadBodyException("@everyone can't be a staff role.");
+        var rolesChange = false;
+        if (service.Tenant.Kind == SupportTenantKind.Community)
+        {
+            // On a community the staff roles are the web desk's staff rule too: changing them from Discord is the server's
+            // Administrators' (as the console's is its managers'), never any staffer's, and it is logged like the console's.
+            var before = await transport.GetSettingsAsync(service.Tenant.Id, app, s.GuildId, http.RequestAborted);
+            rolesChange = before?.SupportRoleId != s.SupportRoleId || before?.AdminRoleId != s.AdminRoleId;
+            if (rolesChange && !request.Discord.IsAdministrator)
+                return ApiResults.Error(StatusCodes.Status403Forbidden, "staff_roles_admin_only", "Only the server's Administrators change which roles are staff.");
+        }
         // A PUT is the whole configuration: an id left null is cleared (the function's 0), a missing welcome too ("").
         await transport.UpsertSettingsAsync(service.Tenant.Id, app, s.GuildId, new SupportDiscordSettingsChange
         {
@@ -526,6 +538,9 @@ public static class BotRoutes
             WelcomeMessage = s.WelcomeMessage ?? "",
         }, http.RequestAborted);
         await botStore.SetTicketModeAsync(service.Tenant.Id, app, s.GuildId, s.TicketMode, http.RequestAborted);
+        if (rolesChange && request.Discord.UserId is { } changer)
+            await botStore.LogStaffRolesAsync(service.Tenant.Id, await accounts.AccountForDiscordAsync(changer, BotActors.Name(request.Discord.DisplayName), http.RequestAborted),
+                s.SupportRoleId, s.AdminRoleId, http.RequestAborted);
         return await transport.GetSettingsAsync(service.Tenant.Id, app, s.GuildId, http.RequestAborted) is { } stored
             ? ApiResults.Ok(Settings(stored))
             : ApiResults.NotFound();

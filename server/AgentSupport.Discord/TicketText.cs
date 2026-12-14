@@ -52,7 +52,9 @@ public static class TicketText
         if (m.IsAssistant) labels.Add("AI");
         var who = Escape(m.AuthorName is { Length: > 0 } n ? n : m.AuthorRole == "staff" ? "Support Team" : "Member");
         var head = $"**{who}**" + (labels.Count > 0 ? " · " + string.Join(" · ", labels) : "") + "\n";
-        return Fit(head + m.Content, ticketUrl);
+        // A mention in a reply pings nobody (allowed_mentions), and is broken so it can't add anyone to a private thread
+        // either: "<@id>" shows as text.
+        return Fit(head + m.Content.Replace("<@", "<\u200B@", StringComparison.Ordinal), ticketUrl);
     }
 
     /// <summary>Cut to Discord's limit, ending with where the rest is.</summary>

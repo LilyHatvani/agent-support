@@ -27,12 +27,25 @@ public sealed class BotHarness : IAsyncDisposable
     public RecordingLog Log { get; } = new();
     public HttpSupportServiceClient Support { get; }
 
+    /// <summary>Set to make the service answer the bot 503 (a deploy, a restart) for requests whose path contains it.</summary>
+    public OutageHandler ServiceOutage { get; } = new();
+
+    public sealed class OutageHandler : DelegatingHandler
+    {
+        public string? FailPathsContaining { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            FailPathsContaining is { } part && request.RequestUri!.AbsolutePath.Contains(part, StringComparison.Ordinal)
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))
+                : base.SendAsync(request, cancellationToken);
+    }
+
     private long _interaction = 1_200_000_000_000_000_000;
 
     public BotHarness(SupportDatabaseFixture db)
     {
         Host = new StandaloneHost(db);
-        var service = Host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost/api/internal/helpdesk/"), AllowAutoRedirect = false });
+        var service = Host.CreateDefaultClient(new Uri("https://localhost/api/internal/helpdesk/"), ServiceOutage);
         Support = HttpSupportServiceClient.ForCommunityBot(service, StandaloneHost.BotSecret);
         var rest = new DiscordRest(new HttpClient(Discord) { BaseAddress = new Uri(FakeDiscordApi.ApiBase) }, new HttpClient(Discord), "bot-token");
         Bot = new TicketBot(rest, Support, new TicketBotOptions

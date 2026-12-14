@@ -187,6 +187,7 @@ public static class CommunityRoutes
         }
         var welcome = body.Has("welcomeMessage") ? (body.IsNull("welcomeMessage") ? "" : body.String("welcomeMessage", 2000) ?? "") : null;
         var mode = body.Has("ticketMode") ? body.String("ticketMode", 16) : null;
+        if (support == c.Summary.GuildId || admin == c.Summary.GuildId) throw new BadBodyException("@everyone can't be a staff role.");
         if (mode is not null && !DiscordTicketModes.IsMode(mode)) throw new BadBodyException("'ticketMode' is channel or thread.");
 
         var actor = StandaloneSignIn.Current(http).AccountId;

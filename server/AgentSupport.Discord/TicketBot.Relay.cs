@@ -18,6 +18,7 @@ public sealed partial class TicketBot
     /// </summary>
     public async Task<int> RelayOnceAsync(CancellationToken ct)
     {
+        await FlushFactsAsync(ct);
         var handled = 0;
         foreach (var community in _communities.Values)
         {

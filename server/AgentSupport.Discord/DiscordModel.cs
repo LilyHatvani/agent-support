@@ -84,7 +84,11 @@ public static class DiscordPermissions
 }
 
 /// <summary>A channel the bot reads back (its type and parent, to check a configured category or log channel).</summary>
-public sealed record BotChannel(ulong Id, int Type, ulong? GuildId, ulong? ParentId, string? Name);
+public sealed record BotChannel(ulong Id, int Type, ulong? GuildId, ulong? ParentId, string? Name)
+{
+    /// <summary>The channel's permission overwrites: (role or member id, type 0 role / 1 member, allow, deny).</summary>
+    public IReadOnlyList<(ulong Id, int Type, ulong Allow, ulong Deny)> Overwrites { get; init; } = [];
+}
 
 /// <summary>Discord's channel types the bot uses.</summary>
 public static class DiscordChannelTypes

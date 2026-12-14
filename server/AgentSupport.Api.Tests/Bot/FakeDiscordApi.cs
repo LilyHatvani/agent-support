@@ -216,6 +216,9 @@ public sealed class FakeDiscordApi : HttpMessageHandler
             case ("PUT", "thread-members"):
                 channel.ThreadMembers.Add(ulong.Parse(seg[3], CultureInfo.InvariantCulture));
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
+            case ("DELETE", "thread-members"):
+                channel.ThreadMembers.Remove(ulong.Parse(seg[3], CultureInfo.InvariantCulture));
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
         return Error(HttpStatusCode.NotFound, 0, "The fake doesn't know this channel route");
     }
@@ -243,6 +246,7 @@ public sealed class FakeDiscordApi : HttpMessageHandler
     {
         ["id"] = Id(c.Id), ["type"] = c.Type, ["guild_id"] = Id(c.GuildId), ["name"] = c.CurrentName,
         ["parent_id"] = c.ParentId is { } p ? Id(p) : null,
+        ["permission_overwrites"] = c.Overwrites.DeepClone(),
     };
 
     private static JsonObject MemberJson(ulong id, (string Name, ulong[] Roles) m) => new()

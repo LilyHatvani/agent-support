@@ -48,7 +48,8 @@ public sealed class DiscordNetGateway : IAsyncDisposable
         });
         _client.GuildAvailable += g => Run("guild", ct => _bot.OnGuildAvailableAsync(Guild(g), joined: false, ct));
         _client.JoinedGuild += g => Run("joined", ct => _bot.OnGuildAvailableAsync(Guild(g), joined: true, ct));
-        _client.LeftGuild += g => Run("left", _ => { _bot.OnGuildGone(g.Id); return Task.CompletedTask; });
+        _client.LeftGuild += g => Run("left", ct => _bot.OnGuildGoneAsync(g.Id, ct));
+        _client.GuildUpdated += (_, after) => Run("guild-updated", ct => _bot.OnGuildUpdatedAsync(Guild(after), ct));
         _client.InteractionCreated += i => Run("interaction", ct => Interaction(i) is { } mapped ? _bot.OnInteractionAsync(mapped, ct) : Task.CompletedTask);
         _client.MessageReceived += m => Run("message", ct => Message(m) is { } mapped ? _bot.OnMessageAsync(mapped, ct) : Task.CompletedTask);
         _client.ChannelDestroyed += c => Run("channel", ct => c is SocketGuildChannel gc ? _bot.OnChannelDeletedAsync(gc.Guild.Id, gc.Id, ct) : Task.CompletedTask);

@@ -44,6 +44,12 @@ public sealed partial class TicketBot
     private readonly ConcurrentDictionary<ulong, byte> _closingByBot = new();
     private readonly ConcurrentDictionary<ulong, ConcurrentDictionary<string, string?>> _problems = new();
     private readonly ConcurrentDictionary<ulong, string> _reportedProblems = new();
+    private readonly ConcurrentDictionary<(ulong Guild, ulong User), DiscordMemberFact> _unreportedFacts = new();
+    private readonly ConcurrentDictionary<ulong, DateTimeOffset> _reconciledAt = new();
+    private readonly ConcurrentDictionary<(ulong Guild, ulong Channel), bool> _logChannelChecked = new();
+
+    /// <summary>How often a community's staff facts are re-checked in full, besides reconnects (a missed role event is caught within it).</summary>
+    public static readonly TimeSpan ReconcileEvery = TimeSpan.FromHours(1);
 
     public TicketBot(DiscordRest discord, HttpSupportServiceClient support, TicketBotOptions options, IBotLog log)
     {
@@ -94,13 +100,41 @@ public sealed partial class TicketBot
         await ReconcileFactsAsync(community, ct);
     }
 
-    /// <summary>The bot left a server (or it went away): it stops serving it.</summary>
-    public void OnGuildGone(ulong guildId)
+    /// <summary>
+    /// The bot was removed from a server: it stops serving it, and the staff standing it reported there ends (it can't see
+    /// that server any more, so it can't vouch for anyone's roles). People given a role in the console keep it.
+    /// </summary>
+    public async Task OnGuildGoneAsync(ulong guildId, CancellationToken ct)
     {
+        if (_communities.TryGetValue(guildId, out var community))
+        {
+            try
+            {
+                var holders = await community.Client.GetFactHoldersAsync(ct);
+                foreach (var batch in holders.UserIds.Chunk(500))
+                    await community.Client.ReportMemberFactsAsync(new DiscordMemberFactsRequest(guildId,
+                        batch.Select(u => new DiscordMemberFact(u, false, [], Present: false)).ToArray()), ct);
+                await community.Client.ReportStatusAsync(new DiscordStatusRequest(_options.ApplicationId, guildId,
+                    [new DiscordProblemReport("bot_removed", "The bot was removed from this server. Staff by Discord role are staff again once it's back.")]), ct);
+            }
+            catch (SupportServiceException ex)
+            {
+                _log.Warning($"Couldn't end the Discord staff standing of server {guildId} after the bot left it.", ex);
+            }
+        }
         _guilds.TryRemove(guildId, out _);
         _communities.TryRemove(guildId, out _);
         foreach (var (channel, t) in _ticketChannels)
             if (t.GuildId == guildId) _ticketChannels.TryRemove(channel, out _);
+    }
+
+    /// <summary>The server changed (its owner, say): who counts as its Administrator is re-checked.</summary>
+    public async Task OnGuildUpdatedAsync(BotGuild guild, CancellationToken ct)
+    {
+        var before = _guilds.GetValueOrDefault(guild.Id);
+        _guilds[guild.Id] = guild;
+        if (before is not null && before.OwnerId != guild.OwnerId && _communities.TryGetValue(guild.Id, out var community))
+            await ReconcileFactsAsync(community, ct);
     }
 
     /// <summary>
@@ -143,16 +177,63 @@ public sealed partial class TicketBot
     public async Task OnMemberChangedAsync(ulong guildId, ulong userId, IReadOnlyList<ulong>? roles, CancellationToken ct)
     {
         if (!_communities.TryGetValue(guildId, out var community)) return;
+        DiscordMemberFact fact;
         try
         {
-            var fact = roles is null
+            fact = roles is null
                 ? new DiscordMemberFact(userId, false, [], Present: false)
                 : new DiscordMemberFact(userId, await IsAdministratorAsync(guildId, userId, roles, ct), roles);
-            await community.Client.ReportMemberFactsAsync(new DiscordMemberFactsRequest(guildId, [fact]), ct);
+        }
+        catch (Exception ex) when (ex is DiscordRestException or DiscordNoAnswerException)
+        {
+            // Administrator unknown: record the roles as not Administrator now (never more than they are), re-checked in full later.
+            fact = new DiscordMemberFact(userId, false, roles ?? [], Present: roles is not null);
+            _reconciledAt.TryRemove(guildId, out _);
+        }
+        await ReportFactAsync(community, fact, ct);
+        if (!fact.Present || (!fact.IsAdministrator && !fact.RoleIds.Intersect(StaffRoles(community)).Any()))
+            await LeaveThreadsAsync(community, userId, ct);
+    }
+
+    /// <summary>Reports one member's facts; one the service didn't take is kept and sent again, never dropped.</summary>
+    private async Task ReportFactAsync(Community community, DiscordMemberFact fact, CancellationToken ct)
+    {
+        _unreportedFacts[(community.GuildId, fact.UserId)] = fact;
+        try
+        {
+            await community.Client.ReportMemberFactsAsync(new DiscordMemberFactsRequest(community.GuildId, [fact]), ct);
+            _unreportedFacts.TryRemove(new KeyValuePair<(ulong, ulong), DiscordMemberFact>((community.GuildId, fact.UserId), fact));
+        }
+        catch (SupportServiceException ex)
+        {
+            _log.Warning($"A member change in server {community.GuildId} wasn't recorded yet; it is sent again.", ex);
+        }
+    }
+
+    /// <summary>Sends the member facts the service didn't take before (a restart, a deploy). Runs with every relay pass.</summary>
+    public async Task FlushFactsAsync(CancellationToken ct)
+    {
+        foreach (var ((guild, _), fact) in _unreportedFacts)
+            if (_communities.TryGetValue(guild, out var community)) await ReportFactAsync(community, fact, ct);
+    }
+
+    /// <summary>
+    /// A member who is no longer staff (or left) is taken out of every open ticket thread that isn't their own: a thread has
+    /// no overwrites, so membership is what lets someone in. Channels follow their role overwrites by themselves.
+    /// </summary>
+    private async Task LeaveThreadsAsync(Community community, ulong userId, CancellationToken ct)
+    {
+        if (!_ticketChannels.Values.Any(t => t.GuildId == community.GuildId && t.IsThread)) return;
+        try
+        {
+            foreach (var c in await community.Client.CatchupAsync(_options.ApplicationId, ct))
+                if (_ticketChannels.TryGetValue(c.ChannelId, out var t) && t.IsThread && c.RequesterDiscordUserId != userId)
+                    await _discord.RemoveThreadMemberAsync(c.ChannelId, userId, ct);
         }
         catch (Exception ex) when (ex is SupportServiceException or DiscordRestException or DiscordNoAnswerException)
         {
-            _log.Warning($"Couldn't record a member change in server {guildId}; the next reconnect re-checks it.", ex);
+            await ProblemAsync(community.GuildId, "thread_members",
+                "A member who is no longer staff couldn't be taken out of the ticket threads. Remove them by hand, and check the bot has Manage Threads.", ct);
         }
     }
 
@@ -287,8 +368,9 @@ public sealed partial class TicketBot
         foreach (var guild in _communities.Keys)
         {
             // Re-read the settings too: a change made in the console reaches the bot here at the latest.
-            await ResolveAsync(guild, ct);
+            if (await ResolveAsync(guild, ct) is not { } community) continue;
             await ReportStatusAsync(guild, force: true, ct);
+            if (DateTimeOffset.UtcNow - _reconciledAt.GetValueOrDefault(guild) >= ReconcileEvery) await ReconcileFactsAsync(community, ct);
         }
     }
 
@@ -346,6 +428,7 @@ public sealed partial class TicketBot
             }
             foreach (var batch in facts.Values.Chunk(500))
                 await community.Client.ReportMemberFactsAsync(new DiscordMemberFactsRequest(guildId, batch), ct);
+            _reconciledAt[guildId] = DateTimeOffset.UtcNow;
         }
         catch (Exception ex) when (ex is SupportServiceException or DiscordRestException or DiscordNoAnswerException)
         {
@@ -494,11 +577,26 @@ public sealed partial class TicketBot
         if (community.Settings?.LogChannelId is not { } log) return;
         try
         {
+            // The log channel must be this server's: an id pointing into another server (the bot may be there too) would
+            // carry this community's tickets and transcripts into it.
+            if (!_logChannelChecked.ContainsKey((community.GuildId, log)))
+            {
+                if (await _discord.GetChannelAsync(log, ct) is not { } channel)
+                    throw new DiscordRestException(404, 10003, "Unknown Channel");
+                if (channel.GuildId != community.GuildId)
+                {
+                    await ProblemAsync(community.GuildId, "log_channel",
+                        "The log channel set for tickets isn't in this server, so nothing is logged. Set one of this server's channels with /ticket-setup config or in the console.", ct);
+                    return;
+                }
+                _logChannelChecked[(community.GuildId, log)] = true;
+            }
             await _discord.SendMessageAsync(log, entry, files, ct);
             await ProblemAsync(community.GuildId, "log_channel", null, ct);
         }
         catch (DiscordRestException ex) when (ex.UnknownChannel || ex.Refused)
         {
+            _logChannelChecked.TryRemove((community.GuildId, log), out _);
             await ProblemAsync(community.GuildId, "log_channel", ex.UnknownChannel
                 ? "The log channel set for tickets no longer exists. Set another with /ticket-setup config or in the console."
                 : "The bot can't post in the log channel set for tickets. Give it View Channel, Send Messages, Embed Links and Attach Files there.", ct);

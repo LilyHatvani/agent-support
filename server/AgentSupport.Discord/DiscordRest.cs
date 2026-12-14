@@ -93,6 +93,21 @@ public sealed class DiscordRest
     public Task AddThreadMemberAsync(ulong threadId, ulong userId, CancellationToken ct) =>
         SendAsync(HttpMethod.Put, $"channels/{Id(threadId)}/thread-members/{Id(userId)}", null, ct);
 
+    /// <summary>Takes a member out of a private thread; one who isn't in it (or a thread that's gone) is no error.</summary>
+    public async Task RemoveThreadMemberAsync(ulong threadId, ulong userId, CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync(HttpMethod.Delete, $"channels/{Id(threadId)}/thread-members/{Id(userId)}", null, ct);
+        }
+        catch (DiscordRestException gone) when (gone.Status == 404)
+        {
+        }
+    }
+
+    private static ulong Bits(JsonNode? node) =>
+        ulong.TryParse(node?.GetValue<string>(), NumberStyles.None, CultureInfo.InvariantCulture, out var bits) ? bits : 0;
+
     public Task ModifyChannelAsync(ulong channelId, JsonObject body, CancellationToken ct) =>
         SendAsync(HttpMethod.Patch, $"channels/{Id(channelId)}", body, ct);
 
@@ -128,7 +143,11 @@ public sealed class DiscordRest
         {
             var c = await SendAsync(HttpMethod.Get, $"channels/{Id(channelId)}", null, ct);
             return c is null ? null : new BotChannel(ParseId(c["id"]), c["type"]?.GetValue<int>() ?? -1,
-                c["guild_id"] is { } g ? ParseId(g) : null, c["parent_id"] is { } p ? ParseId(p) : null, c["name"]?.GetValue<string>());
+                c["guild_id"] is { } g ? ParseId(g) : null, c["parent_id"] is { } p ? ParseId(p) : null, c["name"]?.GetValue<string>())
+            {
+                Overwrites = (c["permission_overwrites"] as JsonArray ?? []).OfType<JsonObject>().Select(o => (ParseId(o["id"]),
+                    o["type"]?.GetValue<int>() ?? 0, Bits(o["allow"]), Bits(o["deny"]))).ToArray(),
+            };
         }
         catch (DiscordRestException gone) when (gone.UnknownChannel)
         {
