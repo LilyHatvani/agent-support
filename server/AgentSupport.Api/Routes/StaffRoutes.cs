@@ -184,25 +184,8 @@ public static class StaffRoutes
             _ => throw new BadBodyException("'assignee' is me, an id, or null."),
         };
 
-        // Someone else is assignable only while they can act on tickets now (asked fresh, as every write is).
-        if (assignee is { } target && target != person.Caller.IdentityId)
-        {
-            var name = (await identities.GetNamesAsync([target], http.RequestAborted)).GetValueOrDefault(target);
-            if (name?.Subject is not { } sub) return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff);
-            // Only a person of this tenant: another tenant's identity is never looked up here, so a community's account
-            // is never asked of the adapter, nor the adapter's people of a community.
-            if (person.Tenant.IdentityIssuer is not { } issuer || await identities.FindAsync(issuer, sub, http.RequestAborted) != target)
-                return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
-            switch (await capabilities.GetAsync(person.Tenant, sub, AccessKind.Write, http.RequestAborted))
-            {
-                case CapabilityLookup.Fresh { Snapshot: var snapshot } when snapshot.Grants(SupportCapabilities.TicketAct):
-                    break;
-                case CapabilityLookup.Unavailable:
-                    return ApiResults.Error(StatusCodes.Status503ServiceUnavailable, SupportErrorCodes.CapabilityCheckUnavailable);
-                default:
-                    return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
-            }
-        }
+        if (assignee is { } target && await AssigneeRefusalAsync(person, target, identities, capabilities, http.RequestAborted) is { } notStaff)
+            return notStaff;
 
         if (TicketStateMachine.Apply(TicketLifecycle.From(ticket), new LifecycleAction.Assign(assignee)) is LifecycleOutcome.Refused refused)
             return ApiResults.Refused(refused);
@@ -213,6 +196,28 @@ public static class StaffRoutes
             else if (result.Changed || after.AssigneeIdentityId != ticket.AssigneeIdentityId) await fanOut.StaffChangeAsync(person.Tenant.Id, after);
         }
         return await StaffTicket(views, person, number, http);
+    }
+
+    /// <summary>
+    /// Why <paramref name="target"/> can't be given work here, or null when they can: someone else is assignable only while
+    /// they can act on tickets now (asked fresh, as every write is). A ticket's assignee and a request's alike.
+    /// </summary>
+    internal static async Task<IResult?> AssigneeRefusalAsync(PersonContext person, Guid target, ISupportIdentityStore identities,
+        TenantCapabilities capabilities, CancellationToken cancellationToken)
+    {
+        if (target == person.Caller.IdentityId) return null;
+        var name = (await identities.GetNamesAsync([target], cancellationToken)).GetValueOrDefault(target);
+        if (name?.Subject is not { } sub) return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff);
+        // Only a person of this tenant: another tenant's identity is never looked up here, so a community's account
+        // is never asked of the adapter, nor the adapter's people of a community.
+        if (person.Tenant.IdentityIssuer is not { } issuer || await identities.FindAsync(issuer, sub, cancellationToken) != target)
+            return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
+        return await capabilities.GetAsync(person.Tenant, sub, AccessKind.Write, cancellationToken) switch
+        {
+            CapabilityLookup.Fresh { Snapshot: var snapshot } when snapshot.Grants(SupportCapabilities.TicketAct) => null,
+            CapabilityLookup.Unavailable => ApiResults.Error(StatusCodes.Status503ServiceUnavailable, SupportErrorCodes.CapabilityCheckUnavailable),
+            _ => ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets."),
+        };
     }
 
     private static async Task<IResult> Reopen(HttpContext http, long number, ISupportTicketStore tickets, TicketViews views, SupportFanOut fanOut)

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Drives a fresh standalone instance through its first run, as its people would, over HTTP: the owner claims it with
 // the setup token, makes a community and a category; a member signs in, opens a ticket with a file; staff see it in the
-// inbox, read the file and reply; the member sees the reply. Exits non-zero on the first step that doesn't hold.
+// inbox, read the file and reply; the member sees the reply. Then a request: the member files a bug with a file, staff
+// triage it and ask the reporter, who answers in the ticket; a second member's duplicate is merged into it (both follow
+// it, each reading their own words) and it ships. Exits non-zero on the first step that doesn't hold.
 //
 // It plays the browser (a cookie jar, the CSRF header the console sends) and, in the same process, two test doubles the
 // instance is pointed at by configuration only: Discord's OAuth endpoints (token and user) and an S3-compatible bucket
@@ -257,6 +259,73 @@ async function drive() {
   check("the member is told the inbox is the staff's side", r.status === 403);
   r = await member.post(`/api/instance/communities`, { key: "not-mine", guildId: snowflake(), name: "Not mine" });
   check("the member can't make a community", r.status === 403, r.body?.code);
+
+  // ---------- requests (docs/ROADMAP.md AS4b): a bug from filing to shipped ----------
+  const api = `/api/helpdesk/tenants/${key}`;
+  r = await member.get(`/c/${key}/requests/new?kind=bug`);
+  check("the new-request page offers the bug form", r.status === 200 && r.text.includes('name="steps"') && r.text.includes("data-upload"));
+
+  const log = Buffer.from(`the bug's log ${randomUUID()}\n`);
+  r = await member.post(`${api}/me/uploads`, { fileName: "bug.log", contentType: "text/plain", sizeBytes: log.length });
+  const bugUpload = r.body;
+  const bugForm = new FormData();
+  for (const [k, v] of Object.entries(bugUpload.post.fields)) bugForm.append(k, v);
+  bugForm.append("file", new Blob([log], { type: "text/plain" }), "bug.log");
+  r = await member.request("POST", `http://127.0.0.1:${PORT}${new URL(bugUpload.post.url).pathname}`, { form: bugForm });
+  check("the bug's file goes straight to the bucket", r.status === 204, r.status);
+  r = await member.post(`${api}/me/requests`, {
+    kind: "bug", title: "Saving does nothing", summary: "I press Save and nothing happens.", steps: "1. Write 2. Press Save",
+    expectedResult: "It saves", actualResult: "Nothing", environment: "Firefox", frequency: "Every time",
+    uploadIds: [bugUpload.uploadId], clientRequestId: randomUUID(),
+  });
+  check("the member files a bug report with its file", r.status === 201 && r.body?.number && r.body.statusLabel === "Received", r.body);
+  const bug = r.body.number;
+
+  r = await owner.get(`/c/${key}/triage`);
+  check("the bug is in staff's Requests queue", r.status === 200 && r.text.includes(`/c/${key}/triage/${bug}`));
+  r = await owner.request("PATCH", `${api}/staff/requests/${bug}`, { json: { priority: "high", assignee: "me", area: "Editor" } });
+  check("staff triage it: priority, assignee, area", r.status === 200 && r.body?.priority === "high" && r.body.assignee?.displayName === "Owner", r.body);
+  r = await owner.post(`${api}/staff/requests/${bug}/status`, { status: "accepted", note: "We can reproduce it.", staffNote: "Seen on staging too." });
+  check("staff accept it with a note to the reporters", r.status === 200 && r.body?.status === "accepted", r.body?.status);
+
+  r = await owner.post(`${api}/staff/requests/${bug}/ask`, { question: "Which version of the app do you have?", clientRequestId: randomUUID() });
+  const asked = r.body?.asks?.[0];
+  check("staff ask the reporter: a ticket waits on their answer", r.status === 200 && r.body.status === "needs_info" && asked?.ticketStatus === "waiting", r.body?.asks);
+  r = await member.get(`/c/${key}/requests/${bug}`);
+  check("the reporter's request page links the question's ticket", r.status === 200 && r.text.includes(`/c/${key}/tickets/${asked.ticketNumber}`) && r.text.includes("We need more from you"));
+  r = await member.post(`${api}/me/tickets/${asked.ticketNumber}/messages`, { content: "Version 2.3 on Windows.", clientMessageId: randomUUID() });
+  check("the reporter answers in the ticket", r.status === 201, r.status);
+  r = await owner.get(`${api}/staff/requests/${bug}`);
+  check("staff see the question answered", r.body?.asks?.[0]?.answered === true, r.body?.asks);
+
+  const member2 = new Browser("member2");
+  r = await member2.get(`/api/auth/discord/start?returnTo=${encodeURIComponent(`/c/${key}/requests`)}`);
+  r = await member2.callback(r.location, snowflake(), "Second");
+  check("a second member signs in", r.status === 302 && r.location === `/c/${key}/requests`, r.location);
+  r = await member2.post(`${api}/me/requests`, { kind: "bug", title: "Can't save my draft", steps: "Press Save", clientRequestId: randomUUID() });
+  check("the second member files the same bug", r.status === 201 && r.body?.number, r.body);
+  const duplicate = r.body.number;
+
+  r = await owner.post(`${api}/staff/requests/${duplicate}/merge`, { into: String(bug), note: "Merged with an earlier report of the same bug." });
+  check("staff mark it a duplicate: merged into the first, both filings on it", r.status === 200 && r.body?.number === bug && r.body.filings?.length === 2, r.body?.filings?.length);
+  r = await owner.get(`${api}/staff/requests/${duplicate}`);
+  check("the duplicate names the request it was merged into", r.body?.status === "duplicate" && r.body.duplicateOf === bug, r.body?.status);
+  r = await member2.get(`${api}/me/requests`);
+  check("the second member follows the merged request, under the title they wrote, not asked anything",
+    r.body?.items?.[0]?.number === bug && r.body.items[0].title === "Can't save my draft" && r.body.items[0].statusLabel === "Being looked at", r.body?.items);
+  r = await member2.get(`${api}/me/requests/${duplicate}`);
+  check("the second member reads only their own words, never the first's",
+    r.status === 200 && r.body.number === bug && r.body.filings.length === 1 && !JSON.stringify(r.body).includes("1. Write 2. Press Save") && !JSON.stringify(r.body).includes("Seen on staging"), r.body?.filings?.length);
+
+  r = await owner.post(`${api}/staff/requests/${bug}/ship`, { ref: "v2.4.0", note: "Fixed in 2.4." });
+  check("staff mark it shipped", r.status === 200 && r.body?.status === "done" && r.body.shippedRef === "v2.4.0", r.body?.status);
+  for (const [who, browser] of [["first", member], ["second", member2]]) {
+    r = await browser.get(`${api}/me/requests/${bug}`);
+    check(`the ${who} reporter reads it fixed, shipped in v2.4.0`,
+      r.body?.statusLabel === "Fixed" && r.body.timeline.some((t) => t.kind === "shipped" && t.shippedRef === "v2.4.0"), r.body?.statusLabel);
+  }
+  r = await member.get(`${api}/me/requests/${bug}/files/${(await member.get(`${api}/me/requests/${bug}`)).body.filings[0].files[0].id}/download`);
+  check("the reporter's file is still theirs to download", r.status === 200 && r.body?.url, r.status);
 }
 
 doubles.listen(PORT, "0.0.0.0", async () => {

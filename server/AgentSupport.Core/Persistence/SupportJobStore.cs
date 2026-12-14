@@ -90,6 +90,11 @@ public sealed class SupportJobStore(NpgsqlDataSource dataSource) : ISupportJobSt
     public Task<ErasureRun> RunErasureAsync(Guid tenantId, Guid jobId, CancellationToken cancellationToken = default) =>
         SupportDb.WriteAsync(dataSource, tenantId, async (connection, transaction) =>
         {
+            // The request half first, in the same transaction (0005_requests.sql): the person's filings lose their words and
+            // their files become the job's object targets, which fn_support_run_erasure keeps and returns with its own.
+            await connection.ExecuteAsync(new CommandDefinition(
+                "SELECT support.fn_support_erase_requests(@tenant_id, @job_id)",
+                new { tenant_id = tenantId, job_id = jobId }, transaction, cancellationToken: cancellationToken));
             var row = await connection.QuerySingleAsync<RunRow>(new CommandDefinition(
                 "SELECT job_state, pending_object_keys, held_ticket_numbers FROM support.fn_support_run_erasure(@tenant_id, @job_id)",
                 new { tenant_id = tenantId, job_id = jobId }, transaction, cancellationToken: cancellationToken));

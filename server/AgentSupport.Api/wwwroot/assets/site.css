@@ -241,3 +241,25 @@ textarea { resize: vertical; }
   .ticket-row .badges, .ticket-row .right { justify-self: start; }
   .badge { margin-left: 0; }
 }
+
+/* Requests (docs/ROADMAP.md AS4b): their statuses, the bug fields, a timeline. */
+.badge.rq-new { color: var(--accent); border-color: var(--accent); }
+.badge.rq-needs_info { color: var(--warn); border-color: var(--warn); }
+.badge.rq-accepted, .badge.rq-planned, .badge.rq-in_progress { color: var(--text); }
+.badge.rq-done { color: var(--ok); border-color: var(--ok); }
+.badge.rq-declined, .badge.rq-duplicate { color: var(--muted); }
+.timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.timeline li { border-left: 2px solid var(--border); padding-left: 10px; }
+.timeline li p { margin: 4px 0 0; }
+.timeline form.inline { display: inline-flex; margin-left: 6px; }
+.bug-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; }
+.bug-fields dt { color: var(--muted); font-size: 0.9rem; }
+.bug-fields dd { margin: 0; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kind-card { color: inherit; text-decoration: none; }
+.kind-card:hover, .kind-card:focus-visible { border-color: var(--accent); }
+.card.warn-card { border-color: var(--warn); }
+@media (max-width: 760px) {
+  .bug-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.button.primary .meta { color: inherit; opacity: 0.85; }

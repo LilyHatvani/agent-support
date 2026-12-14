@@ -47,6 +47,7 @@ internal static class ConsolePages
         app.MapGet("/c/{key}/inbox/{number:long}/files/{attachmentId:guid}", (HttpContext h, string key, long number, Guid attachmentId,
             PersonSettler s, ISupportTicketStore t, AttachmentPipeline a) => FileAsync(h, key, number, attachmentId, SupportAudience.Staff, s, t, a));
         app.MapGet("/c/{key}/settings", Settings);
+        app.MapRequestPages();
     }
 
     // ===== Sign-in and setup =====
@@ -443,7 +444,7 @@ internal static class ConsolePages
     // ===== Shared =====
 
     /// <summary>The person for a desk page, or the answer instead: sign in, "not found", or "not staff here".</summary>
-    private static async Task<(PersonContext? Person, IResult? Refused)> SettleAsync(HttpContext http, PersonSettler settler, string key, SupportAudience audience)
+    internal static async Task<(PersonContext? Person, IResult? Refused)> SettleAsync(HttpContext http, PersonSettler settler, string key, SupportAudience audience)
     {
         var sessions = http.RequestServices.GetRequiredService<SupportSessions>();
         if (!sessions.HasCookie(http) || await sessions.AuthenticateAsync(http, http.RequestAborted) is null) return (null, ToSignIn(http));
@@ -464,10 +465,10 @@ internal static class ConsolePages
     private static IResult ToSignIn(HttpContext http) =>
         Results.Redirect("/sign-in?returnTo=" + Uri.EscapeDataString(http.Request.Path + http.Request.QueryString));
 
-    private static IResult NotFoundPage(IConfiguration c) =>
+    internal static IResult NotFoundPage(IConfiguration c) =>
         Result(Plainly(c, "Not found", "<h1>Not found</h1><p>There's nothing here, or it isn't yours to see. <a href=\"/console\">Your desks</a>.</p>"), 404);
 
-    private static async Task<IResult> DeskPageAsync(HttpContext http, IConfiguration c, PersonContext person, SupportCommunityStore communities,
+    internal static async Task<IResult> DeskPageAsync(HttpContext http, IConfiguration c, PersonContext person, SupportCommunityStore communities,
         TenantCapabilities capabilities, string title, string main, ISupportObjectStore? bucket = null)
     {
         var community = await communities.GetAsync(person.Tenant.Id, http.RequestAborted);
@@ -477,9 +478,11 @@ internal static class ConsolePages
         var staff = caps.Grants(SupportCapabilities.TicketView);
         var nav = new List<DeskLink>();
         if (staff) nav.Add(new($"/c/{key}/inbox", "Inbox"));
+        if (staff) nav.Add(new($"/c/{key}/triage", "Requests"));
         if (staff || caps.Grants(CommunityCapabilities.Manage)) nav.Add(new($"/c/{key}/settings", "Settings"));
         nav.Add(new($"/c/{key}/tickets", "My tickets"));
         nav.Add(new($"/c/{key}/tickets/new", "New ticket"));
+        nav.Add(new($"/c/{key}/requests", "My requests"));
         return Page(http, c, title, community?.Name ?? key, main, nav, bucket);
     }
 
@@ -500,7 +503,7 @@ internal static class ConsolePages
         Html.Page(title, "Agent Support", $"<main class=\"plain\">{main}<p class=\"meta\"><a href=\"{H(AboutPage.FooterHref(c))}\">Runs Agent Support</a></p></main>");
 
     /// <summary>The file field, or why files are off: shown where people would attach.</summary>
-    private static string Attach(string key, PersonContext person, ISupportObjectStore bucket, string mintPath, long? ticketNumber = null) =>
+    internal static string Attach(string key, PersonContext person, ISupportObjectStore bucket, string mintPath, long? ticketNumber = null) =>
         bucket.IsConfigured
             ? $"""
               <label>Files<input type="file" name="files" multiple data-upload="{H(mintPath)}"{(ticketNumber is { } n ? $" data-upload-ticket=\"{n}\"" : "")}></label>
@@ -525,7 +528,7 @@ internal static class ConsolePages
             m.IsAssistant ? "AI" : null);
     }
 
-    private static string When(string iso) =>
+    internal static string When(string iso) =>
         DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
             ? at.UtcDateTime.ToString("d MMM yyyy, HH:mm 'UTC'", CultureInfo.InvariantCulture)
             : iso;

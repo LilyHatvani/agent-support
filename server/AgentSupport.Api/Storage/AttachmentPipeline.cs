@@ -139,7 +139,8 @@ public sealed class AttachmentPipeline(ISupportObjectStore objects, ISupportUplo
     public static Guid? TenantOfKey(string key)
     {
         var parts = key.Split('/');
-        return parts.Length == 5 && parts[0] == "t" && parts[2] == "k" && Guid.TryParseExact(parts[1], "D", out var tenant) ? tenant : null;
+        // t/{tenant}/k/{ticket}/… is a ticket's attachment, t/{tenant}/f/{filing}/… a request filing's file.
+        return parts.Length == 5 && parts[0] == "t" && parts[2] is "k" or "f" && Guid.TryParseExact(parts[1], "D", out var tenant) ? tenant : null;
     }
 
     /// <summary>Mints the record and its POST policy (<c>POST …/uploads</c>).</summary>
@@ -186,15 +187,29 @@ public sealed class AttachmentPipeline(ISupportObjectStore objects, ISupportUplo
         return ordered;
     }
 
+    /// <summary>A request filing's file: <c>t/{tenantId}/f/{filingId}/{random128}</c> (0005_requests.sql's key shape).</summary>
+    public static string FilingKey(Guid tenantId, Guid filingId) => $"t/{tenantId:D}/f/{filingId:D}/{RandomSegment()}";
+
     /// <summary>Seals each record onto <paramref name="ticketId"/>'s keys. On any refusal every copy made is deleted.</summary>
-    public async Task<IReadOnlyList<SealedFile>> SealAsync(Guid tenantId, Guid ticketId, IReadOnlyList<SupportUploadRecord> records, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<SealedFile>> SealAsync(Guid tenantId, Guid ticketId, IReadOnlyList<SupportUploadRecord> records, CancellationToken cancellationToken) =>
+        SealToAsync(records, () => FinalKey(tenantId, ticketId), cancellationToken);
+
+    /// <summary>
+    /// Seals each record onto a request filing's keys, before the filing exists (its id is chosen first, so its keys can be
+    /// made): a refusal deletes the copies; a crash between leaves them to the orphan rule.
+    /// </summary>
+    public Task<IReadOnlyList<SealedFile>> SealForFilingAsync(Guid tenantId, Guid filingId, IReadOnlyList<SupportUploadRecord> records,
+        CancellationToken cancellationToken) =>
+        SealToAsync(records, () => FilingKey(tenantId, filingId), cancellationToken);
+
+    private async Task<IReadOnlyList<SealedFile>> SealToAsync(IReadOnlyList<SupportUploadRecord> records, Func<string> keyFor, CancellationToken cancellationToken)
     {
         var sealedFiles = new List<SealedFile>();
         try
         {
             foreach (var record in records)
             {
-                var key = FinalKey(tenantId, ticketId);
+                var key = keyFor();
                 if (!await objects.CopyAsync(record.StagingKey, key, cancellationToken))
                     throw new AttachmentRefusedException(StatusCodes.Status409Conflict, HostCodes.UploadExpired, "The file never reached storage. Attach it again.");
                 var digest = await objects.DigestAsync(key, cancellationToken)
@@ -277,6 +292,10 @@ public sealed class AttachmentPipeline(ISupportObjectStore objects, ISupportUplo
     /// <summary>A signed, short download for an attachment the projector admitted.</summary>
     public Task<(string Url, DateTimeOffset ExpiresAt)> DownloadAsync(SupportAttachmentLocation file) =>
         objects.PresignDownloadAsync(file.ObjectKey, file.Attachment.FileName, file.Attachment.ContentType, DownloadLifetime);
+
+    /// <summary>A signed, short download for a request filing's file its reader was admitted to.</summary>
+    public Task<(string Url, DateTimeOffset ExpiresAt)> DownloadAsync(AgentSupport.Core.Requests.RequestFileRecord file) =>
+        objects.PresignDownloadAsync(file.ObjectKey, file.FileName, file.ContentType, DownloadLifetime);
 
     public async Task DeleteQuietlyAsync(IEnumerable<string> keys)
     {

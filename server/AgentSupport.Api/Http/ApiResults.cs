@@ -74,7 +74,8 @@ public static class ApiResults
         }
         catch (SupportRefusalException refusal)
         {
-            return Error(refusal.Status, refusal.Code);
+            // The schema's own sentence for a person (a refusal's DETAIL), never on a not-found: that one says nothing more.
+            return Error(refusal.Status, refusal.Code, refusal.Status == StatusCodes.Status404NotFound ? null : refusal.Detail);
         }
         catch (SupportValidationException invalid)
         {
