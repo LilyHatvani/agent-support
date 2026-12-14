@@ -71,9 +71,10 @@ public static class TicketText
     {
         var inv = CultureInfo.InvariantCulture;
         var lead = welcome is { Length: > 0 } w ? w : "Thanks for reaching out. Someone from the team will reply here soon.";
+        // The web ticket is the full record and this channel a second way in (owner, 2026-11-25): said in those words.
         var web = ticketUrl is null
-            ? "This ticket is also on the web desk, where every reply from here and there is kept."
-            : $"This ticket is also on the web: {ticketUrl}\nEvery reply, here or there, is the same ticket.";
+            ? "**Your ticket lives on the web desk.** That's the full record: every reply, from staff or from here, is kept there. This channel is a second way to reach the same ticket."
+            : $"**Your ticket lives on the web desk:** {ticketUrl}\nThat's the full record: every reply, from staff or from here, is kept there. If it asks you to sign in, sign in with Discord and you're brought back to this ticket. This channel is a second way to reach the same ticket.";
         var ask = Escape(subject) + (content is { Length: > 0 } c && c != subject ? "\n\n" + Escape(c) : "");
         if (ask.Length > 1024) ask = ask[..1000] + "…";
         var components = new JsonArray();
