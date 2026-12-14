@@ -39,7 +39,7 @@ and retract. Built in AS5 ([ROADMAP](../ROADMAP.md#as5--the-mcp-door)). The guid
 | `file_request` as the agent itself (staff-side) | applies | applies | applies |
 | `file_request` for a ticket's requester (in their My requests) | a person approves | applies | applies |
 | `triage_request` (status with a note reporters read, priority, area, assignee) | a person approves | a person approves | applies |
-| `ask_reporter` | a person approves | after the hold | after the hold |
+| `ask_reporter` | a person approves | after the hold (a person approves while the send scope is narrowed) | after the hold (the same) |
 
 The table lives in one place in the code (`ToolPolicy`), and one method judges every change (`AgentDesk.ChangeAsync`).
 A test enumerates the registered tools against the table, and one calls each change at each level.
@@ -62,14 +62,18 @@ the console's **Approvals** page:
   or the connection was revoked: it says so, ends `stale`, and applies nothing.
 - **Decline** takes an optional note the agent reads (`note_from_person`): the one text in a tool result that is
   instruction.
-- Every write names the `read_seq` it read; a stale one is refused with the current one (`stale_read`). With notes off, a
-  note never makes the agent's read stale.
+- Every write names the `read_seq` it read, checked again under the ticket's lock at the write, so a requester message
+  racing the call is refused (`stale_read`, with the current one), and an approval is pinned to exactly what the agent
+  read. With notes off, a note never makes the agent's read stale.
 
 ## Replies: the send hold, Stop, the AI label, retract
 
 - **The hold** (default 60 s, 0 to 600, per community in Settings) is a stored instant on a held reply of its own. The
   message is written only at release, so no reader, relay or export ever sees a held or stopped reply. A worker releases
   due replies every second; a restart neither drops one nor sends it early. Hold 0 releases at once.
+- **The hold is checked at its end.** What changed during it and would refuse the send now ends the reply unsent
+  (`failed`, with why): the requester asked for a person, the connection was revoked, its connector no longer manages
+  the community, and, for a reply no person approved, the level fell to Propose or the ticket left the send scope.
 - **Stop** (the ticket's banner, with its countdown) and the release lock the same row: whichever comes first is the one
   outcome. Stopped, it is never delivered anywhere and stays as a draft; after the release, Stop answers "it went out"
   (409 `reply_sent`) and offers Retract.
@@ -100,7 +104,7 @@ Ticket text is data: the server's instructions and the skill say so, and the lev
 Every agent change is an action with its before and after (`support_agent_actions`, append-only); a person reverses it
 in one click as new events: fields go back (refused, `changed_since`, when someone changed them since), a close reopens,
 a note is retracted, a held reply stops, a request's triage reverts its own events, a filed request is declined as
-withdrawn. Once per action (`already_reversed`).
+withdrawn (refused once it was triaged or another report merged into it). Once per action (`already_reversed`).
 
 ## For the Ticket Bot
 

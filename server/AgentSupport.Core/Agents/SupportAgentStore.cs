@@ -193,13 +193,13 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
     // ===== Approvals =====
 
     public Task<(long Number, Guid Id, long? PinnedSeq)> CreateApprovalAsync(Guid tenantId, Guid connectionId, string action, long? ticketNumber,
-        long? requestNumber, JsonObject payload, string needs, string why, CancellationToken cancellationToken) =>
+        long? requestNumber, JsonObject payload, string needs, string why, long? readSeq, CancellationToken cancellationToken) =>
         SupportDb.WriteAsync(dataSource, tenantId, async (c, tx) =>
         {
             var row = await c.QuerySingleAsync<CreatedApprovalRow>(new CommandDefinition(
                 "SELECT number, approval_id, pinned_seq FROM support.fn_support_create_agent_approval(@tenantId, @connectionId, @action, " +
-                "@ticketNumber, @requestNumber, @payload::jsonb, @needs, @why)",
-                new { tenantId, connectionId, action, ticketNumber, requestNumber, payload = payload.ToJsonString(), needs, why },
+                "@ticketNumber, @requestNumber, @payload::jsonb, @needs, @why, @readSeq)",
+                new { tenantId, connectionId, action, ticketNumber, requestNumber, payload = payload.ToJsonString(), needs, why, readSeq },
                 tx, cancellationToken: cancellationToken));
             return (row.number, row.approval_id, row.pinned_seq);
         }, cancellationToken);
@@ -237,7 +237,7 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
             if (row.state == "approved")
             {
                 var payload = JsonNode.Parse(row.payload)!.AsObject();
-                applied = await ApplyAsync(c, tx, tenantId, row.connection_id, row.approval_id, row.action, payload, approverIdentityId, cancellationToken);
+                applied = await ApplyAsync(c, tx, tenantId, row.connection_id, row.approval_id, row.action, payload, approverIdentityId, null, cancellationToken);
             }
             return new AgentApprovalDecision(row.state, row.action, row.outcome, row.ticket_number, row.request_number, applied);
         }, cancellationToken);
@@ -248,20 +248,21 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
     /// Applies an agent's change, at its level or approved: the one path both take. The payload is the tool's arguments as
     /// stored on an approval: reply and ask_reporter go into the hold, the rest apply now and are recorded as actions.
     /// </summary>
-    public Task<AgentApplied> ApplyAsync(Guid tenantId, Guid connectionId, string action, JsonObject payload, CancellationToken cancellationToken) =>
-        SupportDb.WriteAsync(dataSource, tenantId, (c, tx) => ApplyAsync(c, tx, tenantId, connectionId, null, action, payload, null, cancellationToken),
+    /// <param name="readSeq">The ticket's last message the agent read: checked again under the ticket's lock (409 <c>stale_read</c>).</param>
+    public Task<AgentApplied> ApplyAsync(Guid tenantId, Guid connectionId, string action, JsonObject payload, long? readSeq, CancellationToken cancellationToken) =>
+        SupportDb.WriteAsync(dataSource, tenantId, (c, tx) => ApplyAsync(c, tx, tenantId, connectionId, null, action, payload, null, readSeq, cancellationToken),
             cancellationToken);
 
     private static async Task<AgentApplied> ApplyAsync(NpgsqlConnection c, IDbTransaction tx, Guid tenantId, Guid connectionId, Guid? approvalId,
-        string action, JsonObject p, Guid? approverIdentityId, CancellationToken ct)
+        string action, JsonObject p, Guid? approverIdentityId, long? readSeq, CancellationToken ct)
     {
         switch (action)
         {
             case AgentActions.Note:
             {
                 var row = await c.QuerySingleAsync<NoteRow>(new CommandDefinition(
-                    "SELECT message_id, seq, action_id FROM support.fn_support_agent_note(@tenantId, @connectionId, @approvalId, @number, @content)",
-                    new { tenantId, connectionId, approvalId, number = Long(p, "ticket"), content = Str(p, "content") }, tx, cancellationToken: ct));
+                    "SELECT message_id, seq, action_id FROM support.fn_support_agent_note(@tenantId, @connectionId, @approvalId, @number, @content, @readSeq)",
+                    new { tenantId, connectionId, approvalId, number = Long(p, "ticket"), content = Str(p, "content"), readSeq }, tx, cancellationToken: ct));
                 return new AgentApplied { Kind = action, ActionId = row.action_id, TicketNumber = Long(p, "ticket"), MessageId = row.message_id, Seq = row.seq };
             }
             case AgentActions.Reply:
@@ -270,12 +271,12 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
                 var reply = action == AgentActions.Reply;
                 var row = await c.QuerySingleAsync<HoldRow>(new CommandDefinition(
                     "SELECT reply_id, hold_until, action_id FROM support.fn_support_hold_agent_reply(@tenantId, @connectionId, @approvalId, @kind, " +
-                    "@ticket, @request, @content, @setStatus)",
+                    "@ticket, @request, @content, @setStatus, @readSeq)",
                     new
                     {
                         tenantId, connectionId, approvalId, kind = reply ? "reply" : "ask",
                         ticket = reply ? Long(p, "ticket") : (long?)null, request = reply ? (long?)null : Long(p, "request"),
-                        content = Str(p, "content"), setStatus = reply ? OptStr(p, "set_status") : null,
+                        content = Str(p, "content"), setStatus = reply ? OptStr(p, "set_status") : null, readSeq = reply ? readSeq : null,
                     }, tx, cancellationToken: ct));
                 return new AgentApplied
                 {
@@ -290,13 +291,13 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
                 var status = action switch { AgentActions.Close => "closed", AgentActions.Reopen => OptStr(p, "status") ?? "open", _ => OptStr(p, "status") };
                 var row = await c.QuerySingleAsync<FieldsRow>(new CommandDefinition(
                     "SELECT action_id, status_changed, ticket_status FROM support.fn_support_agent_ticket_fields(@tenantId, @connectionId, @approvalId, " +
-                    "@number, @status, @priority, @setCategory, @categoryId, @tags, @setAssignee, @assignee)",
+                    "@number, @status, @priority, @setCategory, @categoryId, @tags, @setAssignee, @assignee, @readSeq)",
                     new
                     {
                         tenantId, connectionId, approvalId, number = Long(p, "ticket"), status, priority = OptStr(p, "priority"),
                         setCategory = p.ContainsKey("category_id"), categoryId = OptGuid(p, "category_id"),
                         tags = p["tags"] is JsonArray tags ? tags.Select(t => t!.GetValue<string>()).ToArray() : null,
-                        setAssignee = p.ContainsKey("assignee_identity_id"), assignee = OptGuid(p, "assignee_identity_id"),
+                        setAssignee = p.ContainsKey("assignee_identity_id"), assignee = OptGuid(p, "assignee_identity_id"), readSeq,
                     }, tx, cancellationToken: ct));
                 return new AgentApplied
                 {
@@ -352,7 +353,8 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
         SupportDb.ReadAsync<IReadOnlyList<AgentHeldReply>>(dataSource, tenantId, async (c, tx) =>
             (await c.QueryAsync<ReplyRow>(new CommandDefinition(
                 $"SELECT {ReplyColumns} FROM support.vw_support_agent_replies WHERE tenant_id = @tenantId " +
-                "AND (@ticketNumber::bigint IS NULL OR ticket_number = @ticketNumber) AND (@state::text IS NULL OR state = @state) " +
+                "AND (@ticketNumber::bigint IS NULL OR ticket_number = @ticketNumber OR released_ticket_number = @ticketNumber) " +
+                "AND (@state::text IS NULL OR state = @state) " +
                 "ORDER BY created_at DESC LIMIT @limit",
                 new { tenantId, ticketNumber, state, limit = Math.Clamp(limit, 1, 200) }, tx, cancellationToken: cancellationToken)))
             .Select(ToReply).ToArray(), cancellationToken);
@@ -476,7 +478,7 @@ public sealed class SupportAgentStore(NpgsqlDataSource dataSource)
     public Task<bool> RepliedOnAsync(Guid tenantId, Guid connectionId, long number, CancellationToken cancellationToken) =>
         SupportDb.ReadAsync(dataSource, tenantId, (c, tx) => c.QuerySingleAsync<bool>(new CommandDefinition(
             "SELECT EXISTS (SELECT 1 FROM support.vw_support_agent_replies WHERE tenant_id = @tenantId AND connection_id = @connectionId " +
-            "AND ticket_number = @number AND kind = 'reply' AND state IN ('held', 'released'))",
+            "AND ticket_number = @number AND kind = 'reply' AND state = 'released')",
             new { tenantId, connectionId, number }, tx, cancellationToken: cancellationToken)), cancellationToken);
 
     // ===== Payload readers =====

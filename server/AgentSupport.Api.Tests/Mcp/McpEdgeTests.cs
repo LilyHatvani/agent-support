@@ -252,4 +252,125 @@ public sealed partial class McpDoorTests
         Assert.False(ok);
         Assert.Equal("stale_read", stale["code"]!.GetValue<string>());
     }
+
+    [Fact]
+    public async Task An_agents_question_to_a_reporter_goes_out_labelled_AI_and_is_retractable_from_the_ticket_it_opened()
+    {
+        await SetHoldAsync(0);
+        var agent = await ConnectAsync(_host, _owner, _key);
+        await SetLevelAsync(agent.Id, "reply");
+        var filed = await _member.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/me/requests",
+            new { kind = "bug", title = "Export is empty", clientRequestId = Guid.NewGuid().ToString("N") });
+        var request = (await Json(filed)).GetProperty("number").GetInt64();
+        var asked = await CallAsync(_host, agent.AccessToken, "ask_reporter", new { request, question = "Which browser do you use?" });
+        Assert.True(asked["done"]!.GetValue<bool>());
+
+        var mine = await Json(await _member.GetAsync($"/api/helpdesk/tenants/{_key}/me/tickets"));
+        var ticket = mine.GetProperty("items").EnumerateArray().Single(t => t.GetProperty("subject").GetString()!.Contains("Export is empty", StringComparison.Ordinal))
+            .GetProperty("number").GetInt64();
+        var question = Assert.Single(await RequesterMessagesAsync(ticket));
+        Assert.True(question.GetProperty("isAssistant").GetBoolean());
+        var page = await (await _owner.GetAsync($"/c/{_key}/inbox/{ticket}")).Content.ReadAsStringAsync();
+        Assert.Contains("Retract", page, StringComparison.Ordinal);
+        Assert.True((await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/staff/tickets/{ticket}/messages/{question.GetProperty("id").GetString()}/retract",
+            new { confirm = true })).IsSuccessStatusCode);
+        Assert.Equal("A reply was retracted.", Assert.Single(await RequesterMessagesAsync(ticket)).GetProperty("content").GetString());
+    }
+
+    private async Task ForceDueAndReleaseAsync(string replyId)
+    {
+        await _db.ExecuteAsync("UPDATE support.support_agent_replies SET hold_until = NOW() - interval '1 second' WHERE id = @id", ("id", Guid.Parse(replyId)));
+        await ReleasePassAsync();
+    }
+
+    private async Task<string> HeldStateAsync(string replyId) =>
+        (await _db.ScalarAsync<string>("SELECT state || ':' || COALESCE(outcome, '') FROM support.support_agent_replies WHERE id = @id", ("id", Guid.Parse(replyId))))!;
+
+    [Fact]
+    public async Task What_changes_during_the_hold_is_checked_at_its_end_and_ends_the_reply_unsent()
+    {
+        var agent = await ConnectAsync(_host, _owner, _key);
+        await SetLevelAsync(agent.Id, "reply");
+
+        // The requester asks for a person while the reply waits: it never goes.
+        var a = await OpenAsync();
+        var held = (await CallAsync(_host, agent.AccessToken, "send_reply", new { ticket = a, content = "Held one.", read_seq = await LastSeqAsync(agent.AccessToken, a) }))["reply_id"]!.GetValue<string>();
+        Assert.True((await _member.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/me/tickets/{a}/person", new { })).IsSuccessStatusCode);
+        await ForceDueAndReleaseAsync(held);
+        Assert.Equal("failed:person_requested", await HeldStateAsync(held));
+        Assert.Single(await RequesterMessagesAsync(a));
+
+        // The level is lowered while it waits: a reply no person approved doesn't go at Propose.
+        var b = await OpenAsync("Second.");
+        var held2 = (await CallAsync(_host, agent.AccessToken, "send_reply", new { ticket = b, content = "Held two.", read_seq = await LastSeqAsync(agent.AccessToken, b) }))["reply_id"]!.GetValue<string>();
+        await SetLevelAsync(agent.Id, "propose");
+        await ForceDueAndReleaseAsync(held2);
+        Assert.Equal("failed:level_lowered", await HeldStateAsync(held2));
+
+        // The send scope narrows to no category while it waits.
+        await SetLevelAsync(agent.Id, "reply");
+        var c = await OpenAsync("Third.");
+        var held3 = (await CallAsync(_host, agent.AccessToken, "send_reply", new { ticket = c, content = "Held three.", read_seq = await LastSeqAsync(agent.AccessToken, c) }))["reply_id"]!.GetValue<string>();
+        Assert.Equal(HttpStatusCode.NoContent, (await _owner.PutAsJsonAsync($"/api/communities/{_key}/agent-settings", new { everyCategory = false, categoryIds = Array.Empty<string>() })).StatusCode);
+        await ForceDueAndReleaseAsync(held3);
+        Assert.Equal("failed:outside_send_scope", await HeldStateAsync(held3));
+        Assert.Single(await RequesterMessagesAsync(c));
+    }
+
+    [Fact]
+    public async Task A_held_reply_is_not_a_reply_and_a_narrowed_scope_holds_questions_to_reporters_too()
+    {
+        var agent = await ConnectAsync(_host, _owner, _key);
+        await SetLevelAsync(agent.Id, "reply");
+        var number = await OpenAsync();
+        await CallAsync(_host, agent.AccessToken, "send_reply", new { ticket = number, content = "On hold.", read_seq = await LastSeqAsync(agent.AccessToken, number) });
+        var resolved = await CallAsync(_host, agent.AccessToken, "update_ticket", new { ticket = number, read_seq = await LastSeqAsync(agent.AccessToken, number), status = "resolved" });
+        Assert.True(resolved["waiting_for_person"]!.GetValue<bool>());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _owner.PutAsJsonAsync($"/api/communities/{_key}/agent-settings", new { everyCategory = false, categoryIds = Array.Empty<string>() })).StatusCode);
+        var filed = await _member.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/me/requests",
+            new { kind = "bug", title = "Scope", clientRequestId = Guid.NewGuid().ToString("N") });
+        var asked = await CallAsync(_host, agent.AccessToken, "ask_reporter", new { request = (await Json(filed)).GetProperty("number").GetInt64(), question = "Which one?" });
+        Assert.True(asked["waiting_for_person"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task The_seq_an_agent_read_is_checked_again_at_the_write_and_an_approval_is_pinned_to_it()
+    {
+        var number = await OpenAsync();
+        var agent = await ConnectAsync(_host, _owner, _key);
+        var read = await LastSeqAsync(agent.AccessToken, number);
+        // A requester message lands between the agent's read and its write: the store, under the ticket's lock, refuses.
+        Assert.True((await _member.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/me/tickets/{number}/messages", new { content = "Raced.", clientMessageId = "race" })).IsSuccessStatusCode);
+        var store = _host.Services.GetRequiredService<SupportAgentStore>();
+        var tenant = await TenantIdAsync(_host, _key);
+        var note = await Assert.ThrowsAsync<SupportRefusalException>(() => store.ApplyAsync(tenant, agent.Id, AgentActions.Note,
+            new System.Text.Json.Nodes.JsonObject { ["ticket"] = number, ["content"] = "x" }, read, CancellationToken.None));
+        Assert.Equal("stale_read", note.DatabaseCode);
+        var approval = await Assert.ThrowsAsync<SupportRefusalException>(() => store.CreateApprovalAsync(tenant, agent.Id, AgentActions.Reply, number, null,
+            new System.Text.Json.Nodes.JsonObject { ["ticket"] = number, ["content"] = "x" }, "reply", "test", read, CancellationToken.None));
+        Assert.Equal("stale_read", approval.DatabaseCode);
+        // With the fresh seq the approval pins exactly what the agent read.
+        var fresh = await LastSeqAsync(agent.AccessToken, number);
+        var made = await store.CreateApprovalAsync(tenant, agent.Id, AgentActions.Reply, number, null,
+            new System.Text.Json.Nodes.JsonObject { ["ticket"] = number, ["content"] = "x" }, "reply", "test", fresh, CancellationToken.None);
+        Assert.Equal(fresh, made.PinnedSeq);
+    }
+
+    [Fact]
+    public async Task Undoing_a_filed_request_refuses_once_another_report_was_merged_into_it()
+    {
+        var agent = await ConnectAsync(_host, _owner, _key);
+        var filed = await CallAsync(_host, agent.AccessToken, "file_request", new { kind = "bug", title = "Agent-filed" });
+        var number = filed["request_number"]!.GetValue<long>();
+        var other = await _member.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/me/requests",
+            new { kind = "bug", title = "Same thing", clientRequestId = Guid.NewGuid().ToString("N") });
+        var otherNumber = (await Json(other)).GetProperty("number").GetInt64();
+        Assert.True((await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/staff/requests/{otherNumber}/merge", new { into = number.ToString(System.Globalization.CultureInfo.InvariantCulture) })).IsSuccessStatusCode);
+        var store = _host.Services.GetRequiredService<SupportAgentStore>();
+        var action = (await store.ActionsAsync(await TenantIdAsync(_host, _key), null, 10, CancellationToken.None)).Single(a => a.Kind == "file_request");
+        var undo = await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{_key}/staff/agent/actions/{action.Id}/reverse", new { });
+        Assert.Equal(HttpStatusCode.Conflict, undo.StatusCode);
+        Assert.Equal("request_changed_since", (await Json(undo)).GetProperty("code").GetString());
+    }
 }

@@ -396,6 +396,28 @@ AS $$
     RETURNING id;
 $$;
 
+-- The seq the agent read must still be the ticket's last it can see (public only, unless it reads notes), checked under
+-- the ticket's lock so a requester message racing the call can't slip in between its read and its write. NULL: no
+-- check (a change a person approved: they saw the ticket).
+CREATE OR REPLACE FUNCTION support.support_agent_require_fresh(
+    p_connection support.support_agent_connections, p_ticket_id UUID, p_read_seq BIGINT)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = support, pg_temp
+AS $$
+DECLARE
+    v_last BIGINT;
+BEGIN
+    IF p_read_seq IS NULL THEN RETURN; END IF;
+    SELECT COALESCE(max(m.seq), 0) INTO v_last FROM support_messages m
+    WHERE m.ticket_id = p_ticket_id
+      AND (m.visibility = 'public' OR COALESCE(p_connection.read_notes, p_connection.level = 'propose'));
+    IF v_last > p_read_seq THEN
+        PERFORM support_refuse(409, 'stale_read', v_last::text);
+    END IF;
+END;
+$$;
+
 -- ============================================================================
 -- Tags and "Talk to a person"
 -- ============================================================================
@@ -664,7 +686,7 @@ $$;
 -- category (or the request's status). p_number names the ticket, or the request for a request's action.
 CREATE OR REPLACE FUNCTION support.fn_support_create_agent_approval(
     p_tenant_id UUID, p_connection_id UUID, p_action TEXT, p_ticket_number BIGINT, p_request_number BIGINT,
-    p_payload JSONB, p_needs TEXT, p_why TEXT)
+    p_payload JSONB, p_needs TEXT, p_why TEXT, p_read_seq BIGINT DEFAULT NULL)
 RETURNS TABLE (number BIGINT, approval_id UUID, pinned_seq BIGINT)
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -682,7 +704,10 @@ DECLARE
 BEGIN
     IF p_ticket_number IS NOT NULL THEN
         v_k := support_ticket_for_update(v_t.id, p_ticket_number);
-        v_seq := support_ticket_last_seq(v_k.id);
+        -- Pinned to what the agent read (checked fresh under the lock), so a requester message racing the call is
+        -- after the pin and the approver sees it.
+        PERFORM support_agent_require_fresh(v_c, v_k.id, p_read_seq);
+        v_seq := COALESCE(p_read_seq, support_ticket_last_seq(v_k.id));
     END IF;
     IF p_request_number IS NOT NULL THEN
         v_r := support_request_for_update(v_t.id, p_request_number);
@@ -793,7 +818,7 @@ $$;
 
 -- An internal note.
 CREATE OR REPLACE FUNCTION support.fn_support_agent_note(
-    p_tenant_id UUID, p_connection_id UUID, p_approval_id UUID, p_number BIGINT, p_content TEXT)
+    p_tenant_id UUID, p_connection_id UUID, p_approval_id UUID, p_number BIGINT, p_content TEXT, p_read_seq BIGINT DEFAULT NULL)
 RETURNS TABLE (message_id UUID, seq BIGINT, action_id BIGINT)
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -807,6 +832,7 @@ DECLARE
     v_m   RECORD;
     v_act BIGINT;
 BEGIN
+    PERFORM support_agent_require_fresh(v_c, v_k.id, p_read_seq);
     SELECT * INTO v_m FROM fn_support_add_message(
         p_tenant_id => v_t.id, p_number => p_number, p_author_identity_id => v_c.identity_id, p_author_role => 'staff',
         p_visibility => 'internal', p_content => p_content, p_origin => 'web', p_is_assistant => TRUE, p_via_caller => 'agent');
@@ -820,7 +846,8 @@ $$;
 -- with a NULL value clears it). A status of closed is a close; leaving closed is a reopen.
 CREATE OR REPLACE FUNCTION support.fn_support_agent_ticket_fields(
     p_tenant_id UUID, p_connection_id UUID, p_approval_id UUID, p_number BIGINT, p_status TEXT, p_priority TEXT,
-    p_set_category BOOLEAN, p_category_id UUID, p_tags TEXT[], p_set_assignee BOOLEAN, p_assignee_identity_id UUID)
+    p_set_category BOOLEAN, p_category_id UUID, p_tags TEXT[], p_set_assignee BOOLEAN, p_assignee_identity_id UUID,
+    p_read_seq BIGINT DEFAULT NULL)
 RETURNS TABLE (action_id BIGINT, status_changed BOOLEAN, ticket_status TEXT)
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -837,6 +864,7 @@ DECLARE
     v_kind   TEXT := 'ticket_fields';
     v_act    BIGINT;
 BEGIN
+    PERFORM support_agent_require_fresh(v_c, v_k.id, p_read_seq);
     v_before := jsonb_build_object('status', v_k.status, 'priority', v_k.priority, 'category_id', v_k.category_id,
                                    'tags', to_jsonb(support_ticket_tag_list(v_k.id)), 'assignee_identity_id', v_k.assignee_identity_id);
     IF COALESCE(p_set_category, FALSE) AND p_category_id IS DISTINCT FROM v_k.category_id THEN
@@ -885,7 +913,7 @@ $$;
 -- p_hold_seconds NULL takes the community's setting.
 CREATE OR REPLACE FUNCTION support.fn_support_hold_agent_reply(
     p_tenant_id UUID, p_connection_id UUID, p_approval_id UUID, p_kind TEXT, p_ticket_number BIGINT, p_request_number BIGINT,
-    p_content TEXT, p_set_status TEXT)
+    p_content TEXT, p_set_status TEXT, p_read_seq BIGINT DEFAULT NULL)
 RETURNS TABLE (reply_id UUID, hold_until TIMESTAMPTZ, action_id BIGINT)
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -914,6 +942,7 @@ BEGIN
         IF v_k.status = 'closed' THEN
             PERFORM support_refuse(409, 'ticket_closed');
         END IF;
+        PERFORM support_agent_require_fresh(v_c, v_k.id, p_read_seq);
         -- Staff hidden on this ticket: the agent's reply is signed "Support Team" too (with its AI label).
         v_masked := v_k.identity_mode IN ('staff_hidden', 'both_hidden');
     ELSE
@@ -988,6 +1017,7 @@ DECLARE
     v_ask    RECORD;
     v_fail   TEXT;
     v_status TEXT;
+    v_scope  UUID[];
 BEGIN
     SELECT * INTO v_h FROM support_agent_replies h WHERE h.id = p_reply_id AND h.tenant_id = v_t.id FOR UPDATE;
     IF NOT FOUND THEN
@@ -999,10 +1029,22 @@ BEGIN
         RETURN;
     END IF;
     SELECT * INTO v_c FROM support_agent_connections c WHERE c.id = v_h.connection_id;
+    -- What the hold was for: anything that changed during it and would refuse the send now ends it, unsent. A reply a
+    -- person approved keeps their word on the level and the send scope; a requester's "Talk to a person" stops any reply.
+    SELECT s.send_category_ids INTO v_scope FROM support_agent_settings s WHERE s.tenant_id = v_t.id;
     IF v_c.revoked_at IS NOT NULL THEN
         v_fail := 'connection_revoked';
     ELSIF v_t.state <> 'active' THEN
         v_fail := 'tenant_not_active';
+    ELSIF NOT support_can_manage(v_t.id, v_c.created_by_account_id) THEN
+        v_fail := 'connector_left';
+    ELSIF v_h.kind = 'reply' AND support_person_requested(v_h.ticket_id) THEN
+        v_fail := 'person_requested';
+    ELSIF v_h.approval_id IS NULL AND v_c.level = 'propose' THEN
+        v_fail := 'level_lowered';
+    ELSIF v_h.approval_id IS NULL AND v_scope IS NOT NULL AND (v_h.kind = 'ask'
+          OR NOT EXISTS (SELECT 1 FROM support_tickets k WHERE k.id = v_h.ticket_id AND k.category_id = ANY (v_scope))) THEN
+        v_fail := 'outside_send_scope';
     END IF;
 
     IF v_fail IS NULL THEN
@@ -1304,7 +1346,12 @@ BEGIN
             END IF;
         END LOOP;
     ELSIF v_a.kind = 'file_request' THEN
-        SELECT * INTO v_r FROM support_requests r WHERE r.id = v_a.request_id;
+        SELECT * INTO v_r FROM support_requests r WHERE r.id = v_a.request_id FOR UPDATE;
+        -- Only as the agent left it: triaged since, or another report merged in, and a decline would speak for others.
+        IF v_r.status <> 'new' OR v_r.duplicate_of_id IS NOT NULL
+           OR (SELECT count(*) FROM support_request_filings f WHERE f.request_id = v_r.id) > 1 THEN
+            PERFORM support_refuse(409, 'request_changed_since', 'The request changed since the agent filed it; decide it by hand.');
+        END IF;
         PERFORM fn_support_set_request_status(v_t.id, v_r.number, p_actor_identity_id, 'declined',
                                               'Withdrawn: filed by an AI agent and undone by the team.', NULL, NULL, NULL);
     ELSE

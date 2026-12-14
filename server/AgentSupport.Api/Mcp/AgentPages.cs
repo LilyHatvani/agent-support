@@ -172,6 +172,10 @@ internal static class AgentPages
         if (actions.Count > 0 || replies.Count > 0)
         {
             sb.Append("<div class=\"card agent-activity\"><h2>What agents did here</h2><ul class=\"plain-list\">");
+            // A question an agent asked a request's reporter opened this ticket: its action is the request's, its message here.
+            foreach (var ask in replies.Where(r => r.Kind == "ask" && r.ReleasedTicketNumber == number && r is { State: "released", MessageId: not null }))
+                sb.Append($"<li><span>{H(ask.AgentName)} <span class=\"badge muted\">AI</span> asked request #{ask.RequestNumber}'s reporter</span> <span class=\"meta\">{H(When(ask.CreatedAt))}</span> ")
+                  .Append(await RetractPartAsync(http, key, tenantId, number, ask.MessageId!.Value, why)).Append("</li>");
             foreach (var a in actions)
             {
                 var reply = a.ReplyId is { } rid ? replies.FirstOrDefault(r => r.Id == rid) : null;

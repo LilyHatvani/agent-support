@@ -435,8 +435,11 @@ public sealed class AgentDesk(
     public async Task<JsonObject> AskReporterAsync(AgentCaller caller, long number, string question, CancellationToken ct)
     {
         _ = await requests.GetAsync(caller.TenantId, number, ct) ?? throw new AgentRefusal("not_found", "No such request in this community.");
-        return await ChangeAsync(caller, AgentActions.AskReporter, AgentLevels.Reply, null, null, number,
-            new JsonObject { ["request"] = number, ["content"] = Content(question) }, ct);
+        // A question opens a ticket in no category: with the send scope narrowed to some categories, it waits for a person.
+        var scoped = (await agents.SettingsAsync(caller.TenantId, ct)).SendCategoryIds is not null;
+        return await ChangeAsync(caller, AgentActions.AskReporter, scoped ? AgentLevels.Person : AgentLevels.Reply,
+            scoped ? "agents don't send on their own outside the categories the community picked" : null, null, number,
+            new JsonObject { ["request"] = number, ["content"] = Content(question) }, ct, approvalNeeds: AgentLevels.Reply);
     }
 
     // ===================================================================================================== the choke point
@@ -449,7 +452,17 @@ public sealed class AgentDesk(
         if (readSeq < lastSeq)
             throw new AgentRefusal("stale_read", $"The ticket has messages after seq {readSeq}: read it again (read_ticket) and pass last_seq {lastSeq}.",
                 new JsonObject { ["last_seq"] = lastSeq });
-        return await ChangeAsync(caller, action, needs, why, number, null, payload, ct, approvalNeeds: approvalNeeds);
+        try
+        {
+            return await ChangeAsync(caller, action, needs, why, number, null, payload, ct, approvalNeeds: approvalNeeds, readSeq: readSeq);
+        }
+        catch (SupportRefusalException refusal) when (refusal.DatabaseCode == "stale_read")
+        {
+            // A message arrived between the read check above and the write (checked again under the ticket's lock).
+            var now = await LastSeqAsync(caller, number, ct);
+            throw new AgentRefusal("stale_read", $"The ticket has messages after seq {readSeq}: read it again (read_ticket) and pass last_seq {now}.",
+                new JsonObject { ["last_seq"] = now });
+        }
     }
 
     /// <summary>
@@ -457,18 +470,18 @@ public sealed class AgentDesk(
     /// below it, the change is stored verbatim as an approval request a person decides.
     /// </summary>
     private async Task<JsonObject> ChangeAsync(AgentCaller caller, string action, string needs, string? why, long? ticketNumber, long? requestNumber,
-        JsonObject payload, CancellationToken ct, string? approvalNeeds = null)
+        JsonObject payload, CancellationToken ct, string? approvalNeeds = null, long? readSeq = null)
     {
         if (AgentLevels.Allows(caller.Level, needs))
         {
-            var applied = await agents.ApplyAsync(caller.TenantId, caller.ConnectionId, action, payload, ct);
+            var applied = await agents.ApplyAsync(caller.TenantId, caller.ConnectionId, action, payload, readSeq, ct);
             await AfterAppliedAsync(caller.TenantId, applied, ct);
             return AppliedJson(applied);
         }
         var recorded = needs == AgentLevels.Person ? approvalNeeds ?? AgentLevels.Person : needs;
         var reason = why ?? $"this needs {Cap(needs)}; your connection is {Cap(caller.Level)}";
         var (number, _, pinned) = await agents.CreateApprovalAsync(caller.TenantId, caller.ConnectionId, action, ticketNumber, requestNumber, payload,
-            recorded, reason, ct);
+            recorded, reason, readSeq, ct);
         return new JsonObject
         {
             ["waiting_for_person"] = true,
