@@ -130,11 +130,12 @@
           body[el.name] = el.name === "assignee" && el.value === "" ? null : el.value;
         });
         if (event.submitter && event.submitter.name) body[event.submitter.name] = event.submitter.value;
+        if (changedOnly && Object.keys(body).length === 0) { say("Nothing changed."); busy(false); return; }
         var idField = form.getAttribute("data-client-id");
         if (idField) {
           // Kept on the form: a retry of the same press is the same request, so the server makes it once.
-          if (!form.dataset.clientId) form.dataset.clientId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
-          body[idField] = form.dataset.clientId;
+          if (!form.dataset.requestId) form.dataset.requestId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
+          body[idField] = form.dataset.requestId;
         }
 
         function send(path, verb, payload) {
