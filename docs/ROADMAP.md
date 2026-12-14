@@ -53,7 +53,9 @@ Dreams integrates after (0003's amendment).
       with its source commit.
 
 **Edges:**
-- [ ] A boot migration that fails leaves no partial schema, and the log names the step.
+- [x] A boot migration that fails leaves no partial schema, and the log names the step (`FailedMigrationTests`: a third
+      script that fails leaves none of its tables, the two before it stay applied, and the Fatal line names
+      `0003_standalone.sql`, never the connection string).
 
 ## AS2 — Echo of Dreams runs the released image (in Echo of Dreams' repository)
 
@@ -79,24 +81,40 @@ Dreams integrates after (0003's amendment).
 
 ## AS3 — standalone core
 
-Sign-in, setup, community tenants, the console, attachments.
+Sign-in, setup, community tenants, the console, attachments. **Built 2026-12-14** (SA1; PR #4). Driven end to end over
+HTTP by `scripts/drive-standalone.mjs` (locally against the published service and a fresh Postgres 18, and in CI's image
+job against the compose stack) and through the console's pages in headless Chrome. Discord's OAuth endpoints and the
+bucket were test doubles set by configuration: a real Discord application and Google client wait on the owner's own.
 
 **User use cases:**
-- [ ] As an instance owner, I sign in with Discord, paste the setup token, and the instance is mine (2 / 2).
+- [x] As an instance owner, I sign in with Discord, paste the setup token, and the instance is mine (2 / 2: on `/setup`,
+      paste the token, press **Claim with Discord**; Discord's own Authorize screen is the provider's).
 
 **Behaviour:**
-- [ ] Sign-in with Discord and Google through `AgentKit.ProviderSignIn`; the setup token claims the instance at first
-      sign-in, then burns.
-- [ ] Community tenants keyed by Discord server; members, and staff capabilities from Discord roles.
-- [ ] The console: a requester's tickets, staff's inbox and ticket view, settings.
-- [ ] Attachments on any S3-compatible bucket, by presigned upload.
+- [x] Sign-in with Discord and Google through `AgentKit.ProviderSignIn`; the setup token claims the instance at first
+      sign-in, then burns (`StandaloneDeskTests`, `SupportStandaloneTests`). Google is configuration only so far: no test
+      drives its ID token through.
+- [ ] Community tenants keyed by Discord server; members, and staff capabilities from Discord roles. *Done but the
+      Discord facts:* one community per server, its maker its first owner, owner / staff roles given in the console (by
+      Discord user id too, before that person ever signs in), and the D-12 rule over the server's configured roles
+      (`CommunityCapabilities`). The member facts it reads (Administrator, role ids) are written only by the bot, so
+      staff by Discord role arrive with AS4.
+- [x] The console: a requester's tickets, staff's inbox and ticket view, settings (server-rendered, the demo's markup;
+      [0002](decisions/0002-stack.md#the-console)).
+- [x] Attachments on any S3-compatible bucket, by presigned upload (the browser posts straight to the bucket; the page's
+      policy allows that one origin). The drive's bucket is a test double: a real bucket's POST-policy check isn't
+      exercised here.
 
 **Invariants:**
-- [ ] No staffer, requester or connection of one community reads or changes anything of another ("not found").
+- [x] No staffer or requester of one community reads or changes anything of another ("not found", or the staff side
+      closed to them); a session never reaches the integrated tenant, and the trusted issuer's token never reaches a
+      community (`StandaloneDeskTests`). Connections are AS5's.
+- [x] A community's tickets post nothing to the adapter and take no linked items; its staff capabilities are read per
+      (community, account), never through the adapter's cache.
 
 **Edges:**
-- [ ] A lost setup token: a new `Support__SetupToken` value reopens setup for the same instance, with no data lost.
-- [ ] No bucket configured: uploads show as off where people would attach, with the reason; tickets work.
+- [x] A lost setup token: a new `Support__SetupToken` value reopens setup for the same instance, with no data lost.
+- [x] No bucket configured: uploads show as off where people would attach, with the reason; tickets work.
 
 ## AS3b — the demo
 

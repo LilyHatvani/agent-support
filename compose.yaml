@@ -31,6 +31,18 @@ services:
       # support_runtime role for every serving session).
       DATABASE_URL: postgresql://support:${POSTGRES_PASSWORD:-support-local-only}@postgres:5432/support
       Support__PublicUrl: ${SUPPORT_PUBLIC_URL:-http://localhost:8080}
+      # The standalone core (.env.example): the setup token claims the instance at first sign-in; Discord and Google
+      # sign-in are each on when both their values are set; the bucket turns attachments on. Empty: off, and said so.
+      Support__SetupToken: ${SUPPORT_SETUP_TOKEN:-}
+      Support__Auth__Discord__ClientId: ${DISCORD_CLIENT_ID:-}
+      Support__Auth__Discord__ClientSecret: ${DISCORD_CLIENT_SECRET:-}
+      Support__Auth__Google__ClientId: ${GOOGLE_CLIENT_ID:-}
+      Support__Auth__Google__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
+      SUPPORT_ATTACHMENTS_ENDPOINT: ${BUCKET_ENDPOINT:-}
+      SUPPORT_ATTACHMENTS_BUCKET: ${BUCKET_NAME:-}
+      SUPPORT_ATTACHMENTS_REGION: ${BUCKET_REGION:-auto}
+      SUPPORT_ATTACHMENTS_ACCESS_KEY_ID: ${BUCKET_ACCESS_KEY_ID:-}
+      SUPPORT_ATTACHMENTS_SECRET_ACCESS_KEY: ${BUCKET_SECRET_ACCESS_KEY:-}
     ports:
       - "8080:8080"
 
