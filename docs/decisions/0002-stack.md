@@ -1,7 +1,7 @@
 # 0002 — Stack: the series' skeleton and the agent-kit packages
 
 Status: **accepted** as the series default for the service (the stack the owner set up Agent Blog on, 2026-11-22).
-**Proposed:** the console framework, below. Versions are checked again before the code that uses them.
+**Proposed:** the console framework (decided for AS3 below; the owner may overrule). Versions are checked again before the code that uses them.
 
 ## Decision
 
@@ -16,7 +16,7 @@ Status: **accepted** as the series default for the service (the stack the owner 
 | Data | Npgsql + Dapper, hand-written SQL, numbered run-once migrations at boot, in a configurable schema (default `support`) | `AgentKit.Postgres` once it is published |
 | Database | Postgres 18 | |
 | Attachments | any S3-compatible bucket (Railway buckets, R2, MinIO), presigned uploads | `AgentKit.Storage` once it is published; without a bucket, uploads are off and say so |
-| Console | **proposed:** Preact + Vite PWA served by the service | see below |
+| Console | **decided for AS3 (2026-12-14):** server-rendered pages from the service, the demo's own markup, one same-origin script; a Preact + Vite PWA stays the direction once the console needs live updates | see below |
 | Deployment | one Docker image on GHCR; a Railway template; compose for everyone else | |
 
 ## Why
@@ -27,7 +27,28 @@ Status: **accepted** as the series default for the service (the stack the owner 
 - One process keeps a self-hosted install to a small bill; the bot is a second service only because a Discord gateway
   is a singleton and a bot outage must not take the web desk down.
 
-## The console (proposed)
+## The console
+
+**Decided for AS3 (2026-12-14, the SA1 lane; the owner may overrule):** the console is server-rendered pages served by the
+same image, drawn from the same markup and stylesheet as the demo (`Web/Desk.cs`: layout, ticket list, thread, badges),
+with one same-origin script (`site.js`) that sends each form to the JSON API. Its reads go through the same gate and
+projection as the JSON routes (`PersonSettler`, `TicketViews`), so a page shows exactly what the API would answer; every
+write is the API's, so there is one write path. Why, over the Preact + Vite default below:
+
+- **The demo already was this console.** AS3b's demo is "the console over a sample tenant"; its pages were server-rendered.
+  A second, client-rendered UI would have been two looks of one desk; now the demo renders through the console's code.
+- **One build, one image.** No Node build stage in the Dockerfile or CI, no bundle, and the strict policy the about page
+  and the demo run under (`default-src 'none'`, scripts and styles from the site only) holds; a page that attaches files
+  also lets the browser post to the configured bucket's origin, and nothing else.
+- **Echo of Dreams' support console stays its own** ([0003](0003-home-and-engine-import.md)): porting it would bring its
+  design system with it, which can't be published here.
+
+What it gives up: live updates (the staff stream exists in the API, the pages reload after a write instead), and the
+headless TypeScript package below. **The Preact + Vite PWA remains the direction** when the console needs either (AS5's
+held replies and their Stop button are the likely trigger); its pages would then read the same JSON routes the current
+forms write to.
+
+### The earlier proposal
 
 **Default if nobody answers:** the series' stack, Preact + Vite PWA, with the headless parts (the thread, the
 timeline, the status vocabulary, upload state, filters) published once as a small TypeScript package. Echo of Dreams'

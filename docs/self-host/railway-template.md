@@ -25,7 +25,7 @@ is not.
 | `Support__SetupToken` | `${{secret(64, "abcdef0123456789")}}` | claims the instance for its owner at first sign-in, then burns; a new value reopens setup (recovery) |
 | `Support__Secrets__MasterKey` | `${{secret(64, "abcdef0123456789")}}` | seals stored credentials; never in an export |
 | `Support__Bot__CallerSecret` | `${{secret(64, "abcdef0123456789")}}` | the bot's credential on the private bot routes |
-| `Support__Bucket__*` | references to `attachments`' variables | by reference, so a credential reset needs no edit |
+| `SUPPORT_ATTACHMENTS_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | references to `attachments`' variables | by reference, so a credential reset needs no edit; the bucket's CORS lets the public URL POST (the browser uploads straight to it) |
 | `Support__Auth__Discord__ClientId`, `Support__Auth__Discord__ClientSecret` | empty, described as "from your Discord application; setup shows where" | sign-in for owners, staff and requesters |
 | `Support__Auth__Google__ClientId`, `Support__Auth__Google__ClientSecret` | empty, optional | a second way in for the owner |
 | `Support__Proxy__ForwardedForHops` | `1` | per-client rate limits behind Railway's proxy |

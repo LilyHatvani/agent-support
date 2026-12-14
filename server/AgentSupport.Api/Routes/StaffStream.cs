@@ -31,7 +31,7 @@ public static class StaffStream
         public const string CapabilityCheckUnavailable = "capability_check_unavailable";
     }
 
-    public static async Task RunAsync(HttpContext http, SupportEventHub hub, StaffCapabilityResolver capabilities, StaffStreamTimings timings, TimeProvider clock)
+    public static async Task RunAsync(HttpContext http, SupportEventHub hub, TenantCapabilities capabilities, StaffStreamTimings timings, TimeProvider clock)
     {
         var person = http.Person();
         var ct = http.RequestAborted;
@@ -55,7 +55,7 @@ public static class StaffStream
             }
             if (now >= nextCheck)
             {
-                var reason = await StillPermittedAsync(capabilities, person.Caller.Subject, ct);
+                var reason = await StillPermittedAsync(capabilities, person.Tenant, person.Caller.Subject, ct);
                 if (reason is not null)
                 {
                     await EndAsync(http, reason, ct);
@@ -91,9 +91,9 @@ public static class StaffStream
     }
 
     /// <summary>Null while the staffer may still read the stream; otherwise why not.</summary>
-    internal static async Task<string?> StillPermittedAsync(StaffCapabilityResolver capabilities, string subject, CancellationToken ct) =>
+    internal static async Task<string?> StillPermittedAsync(TenantCapabilities capabilities, AgentSupport.Core.Tenants.SupportTenant tenant, string subject, CancellationToken ct) =>
         // Write access asks the adapter fresh (never a reused answer): the stream's 30 s is the reuse window itself.
-        await capabilities.GetAsync(subject, AccessKind.Write, ct) switch
+        await capabilities.GetAsync(tenant, subject, AccessKind.Write, ct) switch
         {
             CapabilityLookup.Fresh { Snapshot: var s } when s.Grants(SupportCapabilities.TicketView) => null,
             CapabilityLookup.Unavailable => EndReasons.CapabilityCheckUnavailable,

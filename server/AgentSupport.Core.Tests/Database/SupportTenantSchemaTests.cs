@@ -248,11 +248,18 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "vw_support_transport_bindings", "vw_support_delivery_owners", "vw_support_deliveries",
             "vw_support_discord_settings", "vw_support_jobs", "vw_support_legacy_map", "vw_support_ticket_summary",
         };
-        // Every view is either in this list or one of the four deliberately global reads, so a new view can't skip it.
+        // Every view is either in this list or one of the deliberately global reads, so a new view can't skip it. The
+        // standalone core's are global: accounts, logins and sessions belong to the instance, not to a tenant, and its
+        // community reads are filtered by tenant in every query that reads them (SupportCommunityStore).
         var all = (await db.RuntimeRowsAsync(
                 "SELECT viewname FROM pg_views WHERE schemaname = 'support' ORDER BY viewname"))
             .Select(r => (string)r["viewname"]!).ToArray();
-        Assert.Equal(scoped.Concat(new[] { "vw_support_directory_counts", "vw_support_identities", "vw_support_tenant_directory", "vw_support_tenants" })
+        Assert.Equal(scoped.Concat(new[]
+            {
+                "vw_support_directory_counts", "vw_support_identities", "vw_support_tenant_directory", "vw_support_tenants",
+                "vw_support_accounts", "vw_support_account_logins", "vw_support_sessions", "vw_support_instance",
+                "vw_support_communities", "vw_support_community_members", "vw_support_admin_events", "vw_support_setup_spent",
+            })
             .Order(StringComparer.Ordinal), all);
 
         foreach (var view in scoped)
@@ -308,6 +315,21 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "fn_support_update_category(p_tenant_id uuid, p_category_id uuid, p_name text, p_description text, p_emoji text, p_sort_order integer, p_default_priority text, p_accepts_intake boolean, p_is_active boolean)",
             "fn_support_upsert_discord_settings(p_tenant_id uuid, p_application_id bigint, p_guild_id bigint, p_ticket_channel_category_id bigint, p_log_channel_id bigint, p_admin_role_id bigint, p_support_role_id bigint, p_max_open_per_requester integer, p_welcome_message text)",
             "fn_support_wipe_provisioning_tenant(p_tenant_id uuid)",
+            // The standalone core (0003_standalone.sql).
+            "fn_support_ensure_integrated_tenant(p_key text)",
+            "fn_support_sign_in(p_provider text, p_provider_account_id text, p_display_name text)",
+            "fn_support_account_for_discord(p_discord_user_id bigint, p_display_name text)",
+            "fn_support_complete_setup(p_token_hash bytea, p_provider text, p_provider_account_id text, p_display_name text)",
+            "fn_support_bind_login(p_account_id uuid, p_provider text, p_provider_account_id text, p_display_name text)",
+            "fn_support_start_session(p_id_hash bytea, p_account_id uuid, p_provider text, p_provider_account_id text, p_expires_at timestamp with time zone)",
+            "fn_support_renew_session(p_id_hash bytea, p_expires_at timestamp with time zone)",
+            "fn_support_end_session(p_id_hash bytea)",
+            "fn_support_end_account_sessions(p_account_id uuid)",
+            "fn_support_create_community(p_actor uuid, p_key text, p_guild_id bigint, p_name text, p_attachment_ceiling_bytes bigint)",
+            "fn_support_rename_community(p_tenant_id uuid, p_actor uuid, p_name text)",
+            "fn_support_set_member_role(p_tenant_id uuid, p_actor uuid, p_account_id uuid, p_role text)",
+            "fn_support_set_member_facts(p_tenant_id uuid, p_account_id uuid, p_discord_admin boolean, p_discord_role_ids bigint[])",
+            "fn_support_set_community_staff_roles(p_tenant_id uuid, p_actor uuid, p_application_id bigint, p_support_role_id bigint, p_admin_role_id bigint)",
         ];
 
         var actual = (await db.RuntimeRowsAsync(

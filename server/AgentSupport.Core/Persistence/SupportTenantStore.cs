@@ -30,6 +30,15 @@ public sealed class SupportTenantStore(NpgsqlDataSource dataSource) : ISupportTe
         return row is null ? null : ToTenant(row);
     }
 
+    public async Task<SupportTenant?> GetByIdAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var row = await connection.QueryFirstOrDefaultAsync<TenantRow>(new CommandDefinition(
+            $"SELECT {Columns} FROM support.vw_support_tenants WHERE tenant_id = @tenantId",
+            new { tenantId }, cancellationToken: cancellationToken));
+        return row is null ? null : ToTenant(row);
+    }
+
     public async Task<SetIssuerResult> SetIssuerAsync(string key, string issuer, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
@@ -50,6 +59,21 @@ public sealed class SupportTenantStore(NpgsqlDataSource dataSource) : ISupportTe
                 _ => throw refusal,
             };
         }
+    }
+
+    /// <summary>
+    /// Creates the integrated tenant under <paramref name="key"/> when it doesn't exist (provisioning, its issuer unset):
+    /// true when it was made now. Refused (409) when a community has the key or another integrated tenant exists.
+    /// </summary>
+    public Task<bool> EnsureIntegratedAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        return SupportDb.CallAsync(async () =>
+        {
+            await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+            return await connection.QuerySingleAsync<bool>(new CommandDefinition(
+                "SELECT created FROM support.fn_support_ensure_integrated_tenant(@key)", new { key }, cancellationToken: cancellationToken));
+        });
     }
 
     private static SupportTenant ToTenant(TenantRow row) => new()

@@ -4,6 +4,8 @@ using AgentSupport.Core.Lifecycle;
 using AgentSupport.Core.Persistence;
 using AgentSupport.Core.Projection;
 using AgentSupport.Core.Tickets;
+using AgentSupport.Core.Standalone;
+using AgentSupport.Core.Tenants;
 using AgentSupport.Api.Adapter;
 using AgentSupport.Api.Auth;
 using AgentSupport.Api.Fanout;
@@ -93,10 +95,7 @@ public static class StaffRoutes
             _ => throw new BadBodyException("'assignee' is me, none or an id."),
         };
 
-        var page = await tickets.ListForStaffAsync(person.Tenant.Id, query, http.RequestAborted);
-        var names = await views.FreshNamesAsync(person.Tenant, page.Names, http.RequestAborted);
-        var items = page.Items.Select(row => BrowserWire.Summary(Audience.StaffSummary(row, names), row.Ticket.CreatedVia)).ToArray();
-        return ApiResults.Ok(new WirePage<WireStaffTicketSummary>(items, page.NextCursor));
+        return ApiResults.Ok(await views.StaffListAsync(person, query, http.RequestAborted));
     }
 
     private static async Task<IResult> Get(HttpContext http, long number, TicketViews views) =>
@@ -169,7 +168,7 @@ public static class StaffRoutes
     }
 
     private static async Task<IResult> Assign(
-        HttpContext http, long number, ISupportTicketStore tickets, ISupportIdentityStore identities, StaffCapabilityResolver capabilities,
+        HttpContext http, long number, ISupportTicketStore tickets, ISupportIdentityStore identities, TenantCapabilities capabilities,
         TicketViews views, SupportFanOut fanOut)
     {
         var person = http.Person();
@@ -190,7 +189,11 @@ public static class StaffRoutes
         {
             var name = (await identities.GetNamesAsync([target], http.RequestAborted)).GetValueOrDefault(target);
             if (name?.Subject is not { } sub) return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff);
-            switch (await capabilities.GetAsync(sub, AccessKind.Write, http.RequestAborted))
+            // Only a person of this tenant: another tenant's identity is never looked up here, so a community's account
+            // is never asked of the adapter, nor the adapter's people of a community.
+            if (person.Tenant.IdentityIssuer is not { } issuer || await identities.FindAsync(issuer, sub, http.RequestAborted) != target)
+                return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
+            switch (await capabilities.GetAsync(person.Tenant, sub, AccessKind.Write, http.RequestAborted))
             {
                 case CapabilityLookup.Fresh { Snapshot: var snapshot } when snapshot.Grants(SupportCapabilities.TicketAct):
                     break;
@@ -287,18 +290,39 @@ public static class StaffRoutes
         return ApiResults.Ok(new WireBulkResult(results));
     }
 
-    private static async Task<IResult> Members(HttpContext http, ITenantAdapter adapter, ISupportIdentityStore identities)
+    private static async Task<IResult> Members(
+        HttpContext http, ITenantAdapter adapter, ISupportIdentityStore identities, SupportCommunityStore communities, TenantCapabilities capabilities) =>
+        await MembersAsync(http.Person(), adapter, identities, communities, capabilities, http.RequestAborted) is { } members
+            ? ApiResults.Ok<IReadOnlyList<WireStaffMember>>(members)
+            : ApiResults.NotFound();
+
+    /// <summary>Who can take tickets in the person's tenant, by name (the route's list and the console's assignee picker).</summary>
+    internal static async Task<IReadOnlyList<WireStaffMember>?> MembersAsync(
+        PersonContext person, ITenantAdapter adapter, ISupportIdentityStore identities, SupportCommunityStore communities,
+        TenantCapabilities capabilities, CancellationToken ct)
     {
-        var person = http.Person();
-        if (person.Tenant.IdentityIssuer is not { } issuer) return ApiResults.NotFound();
-        var answer = await adapter.StaffMembersAsync(http.RequestAborted);
-        var members = new List<WireStaffMember>();
-        foreach (var member in answer.Members.Take(500))
+        if (person.Tenant.IdentityIssuer is not { } issuer) return null;
+        // Who can take tickets: the adapter's list for the integrated tenant, the community's own staff for a community.
+        IEnumerable<(string Sub, string? DisplayName)> staff;
+        if (person.Tenant.CapabilitySource == SupportCapabilitySource.Adapter)
         {
-            var id = await identities.EnsureAsync(person.Tenant.Id, issuer, member.Sub, member.DisplayName, http.RequestAborted);
-            members.Add(new WireStaffMember(WireText.Id(id), member.DisplayName ?? "Support staff"));
+            staff = (await adapter.StaffMembersAsync(ct)).Members.Select(m => (m.Sub, m.DisplayName));
         }
-        return ApiResults.Ok<IReadOnlyList<WireStaffMember>>(members.OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray());
+        else
+        {
+            var roles = await capabilities.RolesAsync(person.Tenant, ct);
+            var everyone = await communities.MembersAsync(person.Tenant.Id, ct);
+            staff = everyone
+                .Where(m => CommunityCapabilities.For(m, person.Tenant.GuildId ?? 0, roles, isInstanceOwner: false).Grants(SupportCapabilities.TicketAct))
+                .Select(m => (m.AccountId.ToString("D"), m.DisplayName));
+        }
+        var members = new List<WireStaffMember>();
+        foreach (var (sub, displayName) in staff.Take(500))
+        {
+            var id = await identities.EnsureAsync(person.Tenant.Id, issuer, sub, displayName, ct);
+            members.Add(new WireStaffMember(WireText.Id(id), displayName ?? "Support staff"));
+        }
+        return members.OrderBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
     private static async Task<IResult> RequesterHistory(HttpContext http, Guid identityId, ISupportTicketStore tickets, TicketViews views)

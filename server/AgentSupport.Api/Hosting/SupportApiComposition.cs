@@ -6,6 +6,8 @@ using AgentSupport.Api.Auth;
 using AgentSupport.Api.Fanout;
 using AgentSupport.Api.Http;
 using AgentSupport.Api.Routes;
+using AgentSupport.Api.Standalone;
+using AgentSupport.Core.Standalone;
 using AgentSupport.Api.Storage;
 using AgentSupport.Api.Workers;
 using Microsoft.AspNetCore.Builder;
@@ -45,6 +47,11 @@ public static class SupportApiComposition
         services.TryAddSingleton<ISupportOutboxStore>(sp => new SupportOutboxStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton<ISupportJobStore>(sp => new SupportJobStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton<ISupportTransportStore>(sp => new SupportTransportStore(sp.GetRequiredService<NpgsqlDataSource>()));
+        // The standalone core: accounts and their sessions, communities and their members (0003_standalone.sql).
+        services.TryAddSingleton(sp => new SupportAccountStore(sp.GetRequiredService<NpgsqlDataSource>()));
+        services.TryAddSingleton(sp => new SupportCommunityStore(sp.GetRequiredService<NpgsqlDataSource>()));
+        services.TryAddSingleton<StandaloneSettings>();
+        services.TryAddSingleton<SupportSessions>();
 
         // The support token: its settings are resolved by the host before it runs (Program.cs).
         services.AddSingleton(sp => SupportTokenSettings.From(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHostEnvironment>()));
@@ -69,6 +76,8 @@ public static class SupportApiComposition
         services.TryAddSingleton<ITenantAdapter>(sp => sp.GetRequiredService<TenantAdapterClient>());
         services.TryAddSingleton<ICapabilitySource>(sp => sp.GetRequiredService<TenantAdapterClient>());
         services.AddSingleton(sp => new StaffCapabilityResolver(sp.GetRequiredService<ICapabilitySource>(), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<TenantCapabilities>();
+        services.AddSingleton<PersonSettler>();
 
         // Support's bucket and the pipeline over it.
         services.TryAddSingleton<ISupportObjectStore>(sp => new S3SupportObjectStore(sp.GetRequiredService<IConfiguration>()));
@@ -118,7 +127,8 @@ public static class SupportApiComposition
     }
 
     /// <summary>
-    /// Without <c>DATABASE_URL</c> the engine's routes (the browser prefix and the service prefix) answer 503
+    /// Without <c>DATABASE_URL</c> the engine's routes (the browser prefix and the service prefix) and the standalone core's
+    /// (sign-in, the instance, its communities) answer 503
     /// <c>database_unavailable</c>; health, version, the about page and the demo serve as before.
     /// </summary>
     public static IApplicationBuilder UseDatabaseRequired(this IApplicationBuilder app)
@@ -129,7 +139,10 @@ public static class SupportApiComposition
         {
             var path = context.Request.Path;
             if (path.StartsWithSegments(PersonGate.BrowserPrefix, StringComparison.OrdinalIgnoreCase)
-                || path.StartsWithSegments(HelpdeskServicePaths.ServicePrefix, StringComparison.OrdinalIgnoreCase))
+                || path.StartsWithSegments(HelpdeskServicePaths.ServicePrefix, StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/api/instance", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/api/communities", StringComparison.OrdinalIgnoreCase))
             {
                 await ApiResults.Error(StatusCodes.Status503ServiceUnavailable, HostCodes.DatabaseUnavailable).ExecuteAsync(context);
                 return;

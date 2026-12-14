@@ -155,6 +155,31 @@ jobs:
           done
           docker compose logs support
           exit 1
+      - name: a fresh instance's first run holds, driven over HTTP (scripts/drive-standalone.mjs)
+        # The instance is pointed, by configuration only, at the script's test doubles of Discord's OAuth endpoints and of
+        # an S3-compatible bucket, reached from the container on the runner's host: setup token → the owner's sign-in →
+        # a community and a category → a member's ticket with a file → staff see it, read the file and reply.
+        run: |
+          cat > compose.drive.yaml <<'YAML'
+          services:
+            support:
+              extra_hosts:
+                - "host.docker.internal:host-gateway"
+              environment:
+                Support__SetupToken: ci-drive-setup-token-0123456789abcdef
+                Support__Auth__Discord__ClientId: drive
+                Support__Auth__Discord__ClientSecret: drive
+                Support__Auth__Discord__TokenEndpoint: http://host.docker.internal:4599/api/oauth2/token
+                Support__Auth__Discord__UserEndpoint: http://host.docker.internal:4599/api/users/@me
+                SUPPORT_ATTACHMENTS_ENDPOINT: http://host.docker.internal:4599
+                SUPPORT_ATTACHMENTS_BUCKET: drive
+                SUPPORT_ATTACHMENTS_ACCESS_KEY_ID: drive
+                SUPPORT_ATTACHMENTS_SECRET_ACCESS_KEY: drive
+          YAML
+          docker compose -f compose.yaml -f compose.ci.yaml -f compose.drive.yaml up -d support
+          for i in $(seq 1 60); do curl -fsS localhost:8080/healthz >/dev/null && break; sleep 1; done
+          node scripts/drive-standalone.mjs --base http://localhost:8080 --token ci-drive-setup-token-0123456789abcdef --port 4599 \
+            || { docker compose logs support; exit 1; }
       - name: the image carries the LICENSE with its Required Notice, and the licence label
         run: |
           docker compose cp support:/app/LICENSE "$RUNNER_TEMP/image-LICENSE"
