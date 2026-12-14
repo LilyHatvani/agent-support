@@ -26,7 +26,7 @@ public sealed class WorkerTenants(ISupportTenantStore tenants, AgentSupport.Api.
         var found = new List<SupportTenant>();
         foreach (var key in Keys)
         {
-            if (await tenants.GetByKeyAsync(key, cancellationToken) is { } tenant) found.Add(tenant);
+            if (await tenants.GetByKeyAsync(key, cancellationToken) is { Kind: SupportTenantKind.Integrated } tenant) found.Add(tenant);
         }
         return found;
     }

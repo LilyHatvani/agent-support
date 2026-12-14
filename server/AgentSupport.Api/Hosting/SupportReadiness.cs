@@ -2,6 +2,7 @@ using AgentSupport.Core.Logging;
 using AgentSupport.Client;
 using AgentSupport.Core.Persistence;
 using AgentSupport.Api.Auth;
+using AgentSupport.Core.Tenants;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -52,6 +53,9 @@ public sealed class SupportReadinessProbe(
 
         var tenant = await tenants.GetByKeyAsync(key, cancellationToken);
         if (tenant is null) return Report(SetIssuerResult.NotFound, $"the integrated tenant '{key}' doesn't exist");
+        // Only an integrated tenant takes its issuer from here: a community tenant under that key is never stamped.
+        if (tenant.Kind != SupportTenantKind.Integrated)
+            return Report(SetIssuerResult.Conflict, $"the tenant '{key}' isn't the integrated tenant");
         if (token.Issuer is not { } trusted)
             return Report(SetIssuerResult.Conflict, $"the integrated tenant '{key}' is configured but no trusted issuer is");
 
