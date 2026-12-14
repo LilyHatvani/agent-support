@@ -139,6 +139,16 @@ public sealed class SupportCommunityStore(NpgsqlDataSource dataSource)
         return row is null ? null : ToSummary(row);
     }
 
+    /// <summary>The community a Discord server is (one per server), or null.</summary>
+    public async Task<CommunitySummary?> GetByGuildAsync(ulong guildId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var row = await connection.QuerySingleOrDefaultAsync<CommunityRow>(new CommandDefinition(
+            "SELECT tenant_id, key, guild_id, state, name FROM support.vw_support_communities WHERE guild_id = @guild",
+            new { guild = unchecked((long)guildId) }, cancellationToken: cancellationToken));
+        return row is null ? null : ToSummary(row);
+    }
+
     /// <summary>Every community on the instance (the instance owner's list), by name.</summary>
     public async Task<IReadOnlyList<CommunitySummary>> ListAsync(CancellationToken cancellationToken)
     {

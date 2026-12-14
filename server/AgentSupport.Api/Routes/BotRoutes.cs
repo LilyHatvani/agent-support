@@ -3,7 +3,10 @@ using System.Text.Json;
 using AgentSupport.Client;
 using AgentSupport.Client.Wire;
 using AgentSupport.Core.Authorization;
+using AgentSupport.Core.Lifecycle;
 using AgentSupport.Core.Persistence;
+using AgentSupport.Core.Standalone;
+using AgentSupport.Core.Tenants;
 using AgentSupport.Core.Tickets;
 using AgentSupport.Api.Auth;
 using AgentSupport.Api.Fanout;
@@ -259,22 +262,27 @@ public static class BotRoutes
     // ---- the commands ----
 
     private static async Task<IResult> Open(
-        HttpContext http, ISupportTicketStore tickets, ISupportIdentityStore identities, ISupportTransportStore transport, BotApplicationSetting bot,
+        HttpContext http, ISupportTicketStore tickets, BotActors actors, ISupportTransportStore transport, BotApplicationSetting bot,
         SupportFanOut fanOut)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
         var request = await ServiceBodies.ReadAsync<DiscordOpenTicketRequest>(http.Request);
         if (bot.Id is not { } app || request.ApplicationId != app || request.Discord.GuildId != request.GuildId) return ApiResults.NotFound();
-        var actor = await ServiceBodies.IdentityAsync(service, identities, request.ActorSub, ct);
+        var actor = await actors.ActorAsync(service, request.ActorSub, request.Discord, ct);
 
-        // Today's per-server cap on open tickets per person (ticket_discord_settings.max_open_per_requester).
+        // Today's per-server cap on open tickets per person (ticket_discord_settings.max_open_per_requester); 0 is no cap.
         var settings = await transport.GetSettingsAsync(service.Tenant.Id, app, request.GuildId, ct);
         var counts = await tickets.CountsAsync(service.Tenant.Id, actor, ct);
-        if (counts.Total - counts.Closed >= (settings?.MaxOpenPerRequester ?? 3))
-            return ApiResults.Error(StatusCodes.Status409Conflict, "too_many_open_tickets", "Close a ticket before opening another.");
+        var cap = settings?.MaxOpenPerRequester ?? 3;
+        if (cap > 0 && counts.Total - counts.Closed >= cap)
+            return ApiResults.Error(StatusCodes.Status409Conflict, "too_many_open_tickets",
+                $"You have {cap.ToString(CultureInfo.InvariantCulture)} open tickets here. Close one before opening another.");
 
         var subject = request.Subject.Trim();
+        if (subject.Length is 0 or > RequesterRoutes.MaxSubject) throw new BadBodyException("'subject' is 1 to 300 characters.");
+        var firstMessage = request.Content?.Trim() is { Length: > 0 } content ? content : subject;
+        if (firstMessage.Length > RequesterRoutes.MaxContent) throw new BadBodyException("'content' is too long.");
         var created = await tickets.CreateAsync(service.Tenant.Id, new NewSupportTicket
         {
             RequesterIdentityId = actor,
@@ -291,7 +299,7 @@ public static class BotRoutes
                     AuthorIdentityId = actor,
                     AuthorRole = MessageAuthorRole.Requester,
                     Visibility = MessageVisibility.Public,
-                    Content = subject,
+                    Content = firstMessage,
                     Origin = "discord",
                     ClientMessageId = $"discord-open:{request.ChannelId}",
                 },
@@ -306,21 +314,25 @@ public static class BotRoutes
     }
 
     private static async Task<IResult> List(
-        HttpContext http, ISupportTicketStore tickets, ISupportIdentityStore identities, ISupportTransportStore transport, BotApplicationSetting bot)
+        HttpContext http, ISupportTicketStore tickets, ISupportIdentityStore identities, BotActors actors, ISupportTransportStore transport, BotApplicationSetting bot)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
         var actorSub = http.Request.Query["actorSub"].ToString();
-        var facts = FactsFromQuery(http.Request);
+        var actorFacts = ActorFactsFromQuery(http.Request);
+        var facts = BotActors.Facts(service, actorFacts);
         var cursor = http.Request.Query["cursor"].ToString() is { Length: > 0 } c ? c : null;
         var (status, _, _) = RequesterRoutes.ListQuery(http.Request);
 
         var staff = await IsDiscordStaffAsync(service, facts, transport, bot, ct);
+        Guid? actor = service.Tenant.Kind == SupportTenantKind.Community
+            ? await actors.ActorAsync(service, null, actorFacts, ct)
+            : await ServiceBodies.FindIdentityAsync(service, identities, actorSub, ct);
         SupportTicketPage page;
         if (staff)
             page = await tickets.ListForStaffAsync(service.Tenant.Id, new StaffTicketQuery { Status = status, Cursor = cursor }, ct);
-        else if (await ServiceBodies.FindIdentityAsync(service, identities, actorSub, ct) is { } actor)
-            page = await tickets.ListForRequesterAsync(service.Tenant.Id, actor, status, cursor, SupportTicketStore.MaxListPage, ct);
+        else if (actor is { } own)
+            page = await tickets.ListForRequesterAsync(service.Tenant.Id, own, status, cursor, SupportTicketStore.MaxListPage, ct);
         else
             return ApiResults.Ok(new DiscordTicketPage([], null));
 
@@ -340,16 +352,17 @@ public static class BotRoutes
     }
 
     private static async Task<IResult> Act(
-        HttpContext http, long number, ISupportTicketStore tickets, ISupportIdentityStore identities, ISupportTransportStore transport,
-        BotApplicationSetting bot, SupportFanOut fanOut)
+        HttpContext http, long number, ISupportTicketStore tickets, ISupportIdentityStore identities, BotActors actors, ISupportTransportStore transport,
+        BotApplicationSetting bot, SupportFanOut fanOut, TenantCapabilities capabilities)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
         var request = await ServiceBodies.ReadAsync<DiscordTicketActionRequest>(http.Request);
+        var facts = BotActors.Facts(service, request.Discord);
         var ticket = await tickets.GetAsync(service.Tenant.Id, number, ct);
         if (ticket is null) return ApiResults.NotFound();
-        var actor = await ServiceBodies.IdentityAsync(service, identities, request.ActorSub, ct);
-        var staff = await IsDiscordStaffAsync(service, Facts(request.Discord), transport, bot, ct);
+        var actor = await actors.ActorAsync(service, request.ActorSub, request.Discord, ct);
+        var staff = await IsDiscordStaffAsync(service, facts, transport, bot, ct);
         var isRequester = ticket.RequesterIdentityId == actor;
         if (!staff && !(isRequester && request.Action == "close")) return ApiResults.Error(StatusCodes.Status403Forbidden, SupportErrorCodes.MissingCapability);
 
@@ -362,8 +375,46 @@ public static class BotRoutes
                 if (request.Status is null || !SupportVocabulary.TryParseStatus(request.Status, out var to)) throw new BadBodyException("'status' isn't a ticket status.");
                 await StatusAsync(tickets, fanOut, service, number, actor, StatusActor.Staff, to, ct);
                 break;
+            case "reopen":
+            {
+                var note = string.IsNullOrWhiteSpace(request.Reason) ? "Reopened from Discord." : request.Reason.Trim();
+                if (note.Length > 2000) throw new BadBodyException("'reason' is at most 2000 characters.");
+                if (TicketStateMachine.Apply(TicketLifecycle.From(ticket), new LifecycleAction.Reopen(note)) is LifecycleOutcome.Refused refused)
+                    return ApiResults.Refused(refused);
+                await tickets.ReopenAsync(service.Tenant.Id, number, actor, note, service.CallerId, ct);
+                // The bot made a channel (or brought its thread back) for the reopened ticket: it carries the replies again.
+                if (request.ChannelId is { } channel && bot.Id is { } reopenApp && ticket.Binding is null)
+                {
+                    if (!TrySnowflake(BotActors.Id(channel), out _)) throw new BadBodyException("'channelId' is a Discord id.");
+                    await transport.BindChannelAsync(service.Tenant.Id, number, reopenApp, facts.GuildId, channel, actor, service.CallerId, ct);
+                }
+                if (await tickets.GetAsync(service.Tenant.Id, number, ct) is { } reopened)
+                    await fanOut.StatusChangedAsync(service.Tenant.Id, reopened, FanOutActor.Staff);
+                break;
+            }
             case "assign":
-                Guid? assignee = request.AssigneeSub is { } sub ? await ServiceBodies.IdentityAsync(service, identities, sub, ct) : null;
+                Guid? assignee = null;
+                if (service.Tenant.Kind == SupportTenantKind.Community)
+                {
+                    if (request.AssigneeSub is not null) throw new BadBodyException("A community's assignee is 'assigneeDiscordUserId'.");
+                    if (request.AssigneeDiscordUserId is { } assigneeUser)
+                    {
+                        if (!BotActors.IsSnowflake(assigneeUser)) throw new BadBodyException("'assigneeDiscordUserId' is a Discord id.");
+                        assignee = await actors.MemberAsync(service, assigneeUser, null, null, ct);
+                        // Only someone who works this community's tickets (a role given here, or the server's rule from
+                        // what the bot last saw of them) is assigned one.
+                        var names = await identities.GetNamesAsync([assignee.Value], ct);
+                        var assigneeCaps = names.GetValueOrDefault(assignee.Value)?.Subject is { } subject
+                            ? await capabilities.CommunityAsync(service.Tenant, subject, ct)
+                            : null;
+                        if (assigneeCaps?.Grants(SupportCapabilities.TicketAct) != true)
+                            return ApiResults.Error(StatusCodes.Status409Conflict, "assignee_not_staff", "Only a staff member can be assigned a ticket.");
+                    }
+                }
+                else if (request.AssigneeSub is { } sub)
+                {
+                    assignee = await ServiceBodies.IdentityAsync(service, identities, sub, ct);
+                }
                 await tickets.AssignAsync(service.Tenant.Id, number, actor, assignee, service.CallerId, ct);
                 if (await tickets.GetAsync(service.Tenant.Id, number, ct) is { } assigned)
                 {
@@ -384,7 +435,7 @@ public static class BotRoutes
                 if (await tickets.GetAsync(service.Tenant.Id, number, ct) is { } noted) await fanOut.StaffChangeAsync(service.Tenant.Id, noted);
                 break;
             default:
-                throw new BadBodyException("'action' is close, status, assign or note.");
+                throw new BadBodyException("'action' is close, reopen, status, assign or note.");
         }
         return await DiscordTicketAsync(tickets, service, number, ct) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
     }
@@ -395,11 +446,12 @@ public static class BotRoutes
         return ApiResults.Ok<IReadOnlyList<DiscordCategory>>(list.Where(c => c.AcceptsIntake).Select(Category).ToArray());
     }
 
-    private static async Task<IResult> CreateCategory(HttpContext http, ISupportCategoryStore categories, ISupportTransportStore transport, BotApplicationSetting bot)
+    private static async Task<IResult> CreateCategory(HttpContext http, ISupportCategoryStore categories, ISupportTransportStore transport, BotApplicationSetting bot, BotActors actors)
     {
         var service = http.Service();
         var request = await ServiceBodies.ReadAsync<DiscordCategoryCreateRequest>(http.Request);
-        if (!await IsDiscordStaffAsync(service, Facts(request.Discord), transport, bot, http.RequestAborted))
+        await actors.ActorAsync(service, request.ActorSub, request.Discord, http.RequestAborted);
+        if (!await IsDiscordStaffAsync(service, BotActors.Facts(service, request.Discord), transport, bot, http.RequestAborted))
             return ApiResults.Error(StatusCodes.Status403Forbidden, SupportErrorCodes.MissingCapability);
         if (!SupportVocabulary.IsPriority(request.DefaultPriority)) throw new BadBodyException("'defaultPriority' isn't a priority.");
         var id = await categories.CreateAsync(service.Tenant.Id, new SupportCategoryChange
@@ -412,11 +464,12 @@ public static class BotRoutes
         return await categories.GetAsync(service.Tenant.Id, id, http.RequestAborted) is { } created ? ApiResults.Ok(Category(created)) : ApiResults.NotFound();
     }
 
-    private static async Task<IResult> DeactivateCategory(HttpContext http, Guid categoryId, ISupportCategoryStore categories, ISupportTransportStore transport, BotApplicationSetting bot)
+    private static async Task<IResult> DeactivateCategory(HttpContext http, Guid categoryId, ISupportCategoryStore categories, ISupportTransportStore transport, BotApplicationSetting bot, BotActors actors)
     {
         var service = http.Service();
         var request = await ServiceBodies.ReadAsync<DiscordActorRequest>(http.Request);
-        if (!await IsDiscordStaffAsync(service, Facts(request.Discord), transport, bot, http.RequestAborted))
+        await actors.ActorAsync(service, request.ActorSub, request.Discord, http.RequestAborted);
+        if (!await IsDiscordStaffAsync(service, BotActors.Facts(service, request.Discord), transport, bot, http.RequestAborted))
             return ApiResults.Error(StatusCodes.Status403Forbidden, SupportErrorCodes.MissingCapability);
         if (await categories.GetAsync(service.Tenant.Id, categoryId, http.RequestAborted) is null) return ApiResults.NotFound();
         await categories.DeactivateAsync(service.Tenant.Id, categoryId, http.RequestAborted);
@@ -426,7 +479,7 @@ public static class BotRoutes
     private static async Task<IResult> GetSettings(HttpContext http, ISupportTransportStore transport, BotApplicationSetting bot)
     {
         var service = http.Service();
-        var facts = FactsFromQuery(http.Request);
+        var facts = BotActors.Facts(service, ActorFactsFromQuery(http.Request));
         if (!TrySnowflake(http.Request.Query["guildId"].ToString(), out var guild) || facts.GuildId != guild) throw new BadBodyException("'guildId' is required.");
         if (!await IsDiscordStaffAsync(service, facts, transport, bot, http.RequestAborted))
             return ApiResults.Error(StatusCodes.Status403Forbidden, SupportErrorCodes.MissingCapability);
@@ -435,15 +488,19 @@ public static class BotRoutes
         return ApiResults.Ok(Settings(settings));
     }
 
-    private static async Task<IResult> PutSettings(HttpContext http, ISupportTransportStore transport, BotApplicationSetting bot)
+    private static async Task<IResult> PutSettings(HttpContext http, ISupportTransportStore transport, BotApplicationSetting bot, BotActors actors,
+        SupportDiscordBotStore botStore)
     {
         var service = http.Service();
         var request = await ServiceBodies.ReadAsync<DiscordSettingsPutRequest>(http.Request);
         if (request.Discord.GuildId != request.Settings.GuildId) throw new BadBodyException("The facts and the settings name different servers.");
-        if (!await IsDiscordStaffAsync(service, Facts(request.Discord), transport, bot, http.RequestAborted))
+        await actors.ActorAsync(service, request.ActorSub, request.Discord, http.RequestAborted);
+        if (!await IsDiscordStaffAsync(service, BotActors.Facts(service, request.Discord), transport, bot, http.RequestAborted))
             return ApiResults.Error(StatusCodes.Status403Forbidden, SupportErrorCodes.MissingCapability);
         if (bot.Id is not { } app) return ApiResults.NotFound();
         var s = request.Settings;
+        if (!DiscordTicketModes.IsMode(s.TicketMode)) throw new BadBodyException("'ticketMode' is channel or thread.");
+        if (s.WelcomeMessage is { Length: > 2000 }) throw new BadBodyException("'welcomeMessage' is at most 2000 characters.");
         // A PUT is the whole configuration: an id left null is cleared (the function's 0), a missing welcome too ("").
         await transport.UpsertSettingsAsync(service.Tenant.Id, app, s.GuildId, new SupportDiscordSettingsChange
         {
@@ -454,6 +511,7 @@ public static class BotRoutes
             MaxOpenPerRequester = s.MaxOpenPerRequester,
             WelcomeMessage = s.WelcomeMessage ?? "",
         }, http.RequestAborted);
+        await botStore.SetTicketModeAsync(service.Tenant.Id, app, s.GuildId, s.TicketMode, http.RequestAborted);
         return await transport.GetSettingsAsync(service.Tenant.Id, app, s.GuildId, http.RequestAborted) is { } stored
             ? ApiResults.Ok(Settings(stored))
             : ApiResults.NotFound();
@@ -462,22 +520,35 @@ public static class BotRoutes
     // ---- capture ----
 
     private static async Task<IResult> Capture(
-        HttpContext http, string channelId, ISupportTicketStore tickets, ISupportIdentityStore identities, ISupportTransportStore transport,
+        HttpContext http, string channelId, ISupportTicketStore tickets, ISupportIdentityStore identities, BotActors actors, ISupportTransportStore transport,
         BotApplicationSetting bot, SupportFanOut fanOut)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
         var request = await ServiceBodies.ReadAsync<DiscordMessageCaptureRequest>(http.Request);
+        var facts = BotActors.Facts(service, request.Discord);
         if (bot.Id is not { } app || !TrySnowflake(channelId, out var channel)) return ApiResults.NotFound();
         if (await transport.TicketForChannelAsync(service.Tenant.Id, app, channel, ct) is not { } number) return ApiResults.NotFound();
         var ticket = await tickets.GetAsync(service.Tenant.Id, number, ct);
         if (ticket is null) return ApiResults.NotFound();
 
-        // An unlinked Discord author has no the platform identity: today's bot drops the message, and so does Support.
-        if (request.ActorSub is not { } sub) return ApiResults.Ok(new DiscordMessageCaptureResponse(false));
-        var author = await ServiceBodies.IdentityAsync(service, identities, sub, ct);
+        Guid author;
+        if (service.Tenant.Kind == SupportTenantKind.Community)
+        {
+            // Every Discord member is someone in a community: their account is met here if it wasn't before.
+            if (request.ActorSub is not null) throw new BadBodyException("A community's author is 'discordUserId'; 'actorSub' is not taken.");
+            if (!BotActors.IsSnowflake(request.DiscordUserId) || request.Discord.UserId is { } said && said != request.DiscordUserId)
+                throw new BadBodyException("'discordUserId' is the author's Discord id.");
+            author = await actors.MemberAsync(service, request.DiscordUserId, request.Discord.DisplayName, facts, ct);
+        }
+        else
+        {
+            // An unlinked Discord author has no platform identity: today's bot drops the message, and so does Support.
+            if (request.ActorSub is not { } sub) return ApiResults.Ok(new DiscordMessageCaptureResponse(false));
+            author = await ServiceBodies.IdentityAsync(service, identities, sub, ct);
+        }
         var settings = await transport.GetSettingsAsync(service.Tenant.Id, app, request.Discord.GuildId, ct);
-        var caller = new SupportCaller.Service(service.CallerId, sub, Facts(request.Discord));
+        var caller = new SupportCaller.Service(service.CallerId, null, facts);
         var role = SupportAuthorizer.DiscordAuthorRole(caller, settings?.StaffRoles, ticket, author);
         if (role is not { } authorRole) return ApiResults.Ok(new DiscordMessageCaptureResponse(false));
 
@@ -574,16 +645,18 @@ public static class BotRoutes
         return SupportAuthorizer.IsDiscordStaff(new SupportCaller.Service(service.CallerId, null, facts), service.Route, settings?.StaffRoles);
     }
 
-    private static DiscordStaffFacts Facts(DiscordActorFacts facts) => new(facts.GuildId, facts.IsAdministrator, facts.RoleIds.ToArray());
-
-    private static DiscordStaffFacts FactsFromQuery(HttpRequest request)
+    private static DiscordActorFacts ActorFactsFromQuery(HttpRequest request)
     {
         var q = request.Query;
         if (!TrySnowflake(q["guildId"].ToString(), out var guild)) throw new BadBodyException("'guildId' is required.");
         var roles = q["roles"].ToString() is { Length: > 0 } list
             ? list.Split(',').Select(r => TrySnowflake(r, out var id) ? id : throw new BadBodyException("'roles' must be Discord ids.")).ToArray()
             : [];
-        return new DiscordStaffFacts(guild, string.Equals(q["administrator"].ToString(), "true", StringComparison.Ordinal), roles);
+        ulong? user = q["userId"].ToString() is { Length: > 0 } u
+            ? TrySnowflake(u, out var userId) ? userId : throw new BadBodyException("'userId' is a Discord id.")
+            : null;
+        return new DiscordActorFacts(guild, string.Equals(q["administrator"].ToString(), "true", StringComparison.Ordinal), roles, user,
+            q["name"].ToString() is { Length: > 0 } name ? name : null);
     }
 
     private static async Task<DiscordTicket?> DiscordTicketAsync(ISupportTicketStore tickets, ServiceContext service, long number, CancellationToken ct)
@@ -601,7 +674,7 @@ public static class BotRoutes
     private static DiscordCategory Category(SupportCategoryRecord c) => new(c.Id, c.Name, c.Description, c.Emoji, c.IsActive, c.DefaultPriority);
 
     private static DiscordTicketSettings Settings(SupportDiscordSettings s) =>
-        new(s.GuildId, s.TicketChannelCategoryId, s.LogChannelId, s.AdminRoleId, s.SupportRoleId, s.MaxOpenPerRequester, s.WelcomeMessage);
+        new(s.GuildId, s.TicketChannelCategoryId, s.LogChannelId, s.AdminRoleId, s.SupportRoleId, s.MaxOpenPerRequester, s.WelcomeMessage, s.TicketMode);
 
     private static bool TrySnowflake(string? text, out ulong id) =>
         ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id is > 0 and <= long.MaxValue;

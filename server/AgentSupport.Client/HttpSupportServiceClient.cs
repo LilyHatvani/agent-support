@@ -36,7 +36,7 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
 {
     private readonly HttpClient _http;
     private readonly SupportServiceClientOptions _options;
-    private readonly string _tenant;
+    private readonly string? _tenant;
 
     public HttpSupportServiceClient(HttpClient http, SupportServiceClientOptions options)
     {
@@ -50,6 +50,32 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
         _http = http;
         _options = options;
         _tenant = $"tenants/{Uri.EscapeDataString(options.TenantKey)}/";
+    }
+
+    private HttpSupportServiceClient(HttpClient http, SupportServiceClientOptions options, string? tenantKey)
+    {
+        _http = http;
+        _options = options;
+        _tenant = tenantKey is null ? null : $"tenants/{Uri.EscapeDataString(tenantKey)}/";
+    }
+
+    /// <summary>
+    /// The bot of a standalone instance, serving many communities: no tenant of its own. Its server-level calls
+    /// (<see cref="ResolveGuildAsync"/>, <see cref="RegisterCommunityAsync"/>) name none; every other call goes through
+    /// <see cref="WithTenant"/> with the community's key those answer.
+    /// </summary>
+    public static HttpSupportServiceClient ForCommunityBot(HttpClient http, string secret)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentException.ThrowIfNullOrEmpty(secret);
+        return new HttpSupportServiceClient(http, new SupportServiceClientOptions(SupportServiceCallers.Bot, secret, "-"), tenantKey: null);
+    }
+
+    /// <summary>The same caller and connection, naming <paramref name="tenantKey"/> on every tenant route.</summary>
+    public HttpSupportServiceClient WithTenant(string tenantKey)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tenantKey);
+        return new HttpSupportServiceClient(_http, _options, tenantKey);
     }
 
     /// <summary>No redirects (they'd forward the secret), no automatic decompression, connections recycled every few minutes.</summary>
@@ -207,10 +233,9 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
     }
 
     public async Task<DiscordTicketPage> ListDiscordTicketsAsync(
-        string actorSub, DiscordActorFacts discord, string? status = null, string? cursor = null, CancellationToken cancellationToken = default)
+        string? actorSub, DiscordActorFacts discord, string? status = null, string? cursor = null, CancellationToken cancellationToken = default)
     {
         Require(SupportServiceCallers.Bot);
-        ArgumentException.ThrowIfNullOrEmpty(actorSub);
         ArgumentNullException.ThrowIfNull(discord);
         var url = "discord/tickets" + Query([("actorSub", actorSub), .. FactsQuery(discord), ("status", status), ("cursor", cursor)]);
         using var response = await SendAsync(HttpMethod.Get, url, null, cancellationToken);
@@ -256,10 +281,9 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
-    public async Task<DiscordTicketSettings?> GetDiscordSettingsAsync(ulong guildId, string actorSub, DiscordActorFacts discord, CancellationToken cancellationToken = default)
+    public async Task<DiscordTicketSettings?> GetDiscordSettingsAsync(ulong guildId, string? actorSub, DiscordActorFacts discord, CancellationToken cancellationToken = default)
     {
         Require(SupportServiceCallers.Bot);
-        ArgumentException.ThrowIfNullOrEmpty(actorSub);
         ArgumentNullException.ThrowIfNull(discord);
         var url = "discord/settings" + Query([("guildId", Id(guildId)), ("actorSub", actorSub), .. FactsQuery(discord)]);
         using var response = await SendAsync(HttpMethod.Get, url, null, cancellationToken);
@@ -301,6 +325,70 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
         Require(SupportServiceCallers.Bot);
         using var response = await SendAsync(HttpMethod.Post, $"discord/channels/{Id(channelId)}/destroyed", null, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    // ---- the standalone Ticket Bot ----
+
+    public async Task<DiscordGuildResolution?> ResolveGuildAsync(ulong guildId, ulong applicationId, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        using var response = await SendAsync(HttpMethod.Post, $"discord/guilds/{Id(guildId)}/resolve", Json(new DiscordGuildResolveRequest(applicationId)),
+            cancellationToken, tenantLess: true);
+        return await ReadOrNullOnNotFoundAsync<DiscordGuildResolution>(response, cancellationToken);
+    }
+
+    public async Task<DiscordGuildCommunityResponse> RegisterCommunityAsync(ulong guildId, DiscordGuildCommunityRequest request, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        ArgumentNullException.ThrowIfNull(request);
+        using var response = await SendAsync(HttpMethod.Post, $"discord/guilds/{Id(guildId)}/community", Json(request), cancellationToken, tenantLess: true);
+        return await ReadAsync<DiscordGuildCommunityResponse>(response, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<DiscordCatchupChannel>> CatchupAsync(ulong applicationId, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        using var response = await SendAsync(HttpMethod.Get, "discord/catchup" + Query(("applicationId", Id(applicationId))), null, cancellationToken);
+        return await ReadAsync<IReadOnlyList<DiscordCatchupChannel>>(response, cancellationToken);
+    }
+
+    public async Task<DiscordMemberFactsResponse> ReportMemberFactsAsync(DiscordMemberFactsRequest request, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        ArgumentNullException.ThrowIfNull(request);
+        using var response = await SendAsync(HttpMethod.Post, "discord/members/facts", Json(request), cancellationToken);
+        return await ReadAsync<DiscordMemberFactsResponse>(response, cancellationToken);
+    }
+
+    public async Task<DiscordFactHolders> GetFactHoldersAsync(CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        using var response = await SendAsync(HttpMethod.Get, "discord/members/facts", null, cancellationToken);
+        return await ReadAsync<DiscordFactHolders>(response, cancellationToken);
+    }
+
+    public async Task ReportStatusAsync(DiscordStatusRequest request, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        ArgumentNullException.ThrowIfNull(request);
+        using var response = await SendAsync(HttpMethod.Post, "discord/status", Json(request), cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    /// <summary><c>GET discord/tickets/{n}/transcript</c>: the TXT transcript (the public thread only); null when there is no such ticket.</summary>
+    public async Task<string?> GetTranscriptAsync(long number, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(number);
+        using var response = await SendAsync(HttpMethod.Get, $"discord/tickets/{number.ToString(CultureInfo.InvariantCulture)}/transcript", null, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            var problem = await ReadProblemAsync(response, cancellationToken);
+            if (problem.Code == SupportErrorCodes.NotFound) return null;
+            throw ToException((int)response.StatusCode, problem);
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsStringAsync(cancellationToken);
     }
 
     // ---- importer ----
@@ -371,6 +459,8 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
         ("guildId", Id(discord.GuildId)),
         ("administrator", discord.IsAdministrator ? "true" : "false"),
         ("roles", discord.RoleIds.Count == 0 ? null : string.Join(',', discord.RoleIds.Select(Id))),
+        ("userId", discord.UserId is { } user ? Id(user) : null),
+        ("name", discord.DisplayName),
     ];
 
     private static string Id(ulong snowflake) => snowflake.ToString(CultureInfo.InvariantCulture);
@@ -400,9 +490,12 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
     /// <see cref="SupportServiceUnavailableException"/>; the caller's own cancellation stays a cancellation.
     /// </summary>
     private async Task<HttpResponseMessage> SendAsync(
-        HttpMethod method, string relative, HttpContent? content, CancellationToken cancellationToken, bool streamBody = false)
+        HttpMethod method, string relative, HttpContent? content, CancellationToken cancellationToken, bool streamBody = false, bool tenantLess = false)
     {
-        using var request = new HttpRequestMessage(method, _tenant + relative) { Content = content };
+        var path = tenantLess
+            ? relative
+            : (_tenant ?? throw new InvalidOperationException("This bot client names no community yet: call WithTenant first.")) + relative;
+        using var request = new HttpRequestMessage(method, path) { Content = content };
         request.Headers.Add(SupportServiceCallers.CallerHeader, _options.CallerId);
         request.Headers.Add(SupportServiceCallers.SecretHeader, _options.Secret);
         try

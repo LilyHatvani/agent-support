@@ -65,7 +65,7 @@ public interface ISupportBotService
     Task<DiscordTicket> OpenDiscordTicketAsync(DiscordOpenTicketRequest request, CancellationToken cancellationToken = default);
 
     /// <summary><c>GET discord/tickets</c>: staff (per) see all, anyone else their own.</summary>
-    Task<DiscordTicketPage> ListDiscordTicketsAsync(string actorSub, DiscordActorFacts discord, string? status = null, string? cursor = null, CancellationToken cancellationToken = default);
+    Task<DiscordTicketPage> ListDiscordTicketsAsync(string? actorSub, DiscordActorFacts discord, string? status = null, string? cursor = null, CancellationToken cancellationToken = default);
 
     /// <summary><c>GET discord/channels/{channelId}</c>; null when the channel isn't bound to a ticket.</summary>
     Task<DiscordChannelInfo?> GetDiscordChannelAsync(ulong channelId, CancellationToken cancellationToken = default);
@@ -79,7 +79,7 @@ public interface ISupportBotService
     Task DeactivateDiscordCategoryAsync(Guid categoryId, DiscordActorRequest actor, CancellationToken cancellationToken = default);
 
     /// <summary><c>GET discord/settings</c>; null when the guild has none.</summary>
-    Task<DiscordTicketSettings?> GetDiscordSettingsAsync(ulong guildId, string actorSub, DiscordActorFacts discord, CancellationToken cancellationToken = default);
+    Task<DiscordTicketSettings?> GetDiscordSettingsAsync(ulong guildId, string? actorSub, DiscordActorFacts discord, CancellationToken cancellationToken = default);
 
     Task<DiscordTicketSettings> PutDiscordSettingsAsync(DiscordSettingsPutRequest request, CancellationToken cancellationToken = default);
 
@@ -91,6 +91,27 @@ public interface ISupportBotService
 
     /// <summary><c>POST discord/channels/{channelId}/destroyed</c>: deleted outside the bot; the ticket closes as <c>system</c>.</summary>
     Task ReportChannelDestroyedAsync(ulong channelId, CancellationToken cancellationToken = default);
+
+    /// <summary><c>POST discord/guilds/{guildId}/resolve</c> (no tenant): the community this server is; null when it is none.</summary>
+    Task<DiscordGuildResolution?> ResolveGuildAsync(ulong guildId, ulong applicationId, CancellationToken cancellationToken = default);
+
+    /// <summary><c>POST discord/guilds/{guildId}/community</c> (no tenant): makes the server a community, for the instance's owner only.</summary>
+    Task<DiscordGuildCommunityResponse> RegisterCommunityAsync(ulong guildId, DiscordGuildCommunityRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary><c>GET discord/catchup</c>: the live ticket channels to catch up after an outage.</summary>
+    Task<IReadOnlyList<DiscordCatchupChannel>> CatchupAsync(ulong applicationId, CancellationToken cancellationToken = default);
+
+    /// <summary><c>POST discord/members/facts</c>: facts seen outside a command; only known people are recorded.</summary>
+    Task<DiscordMemberFactsResponse> ReportMemberFactsAsync(DiscordMemberFactsRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary><c>GET discord/members/facts</c>: who the community holds staff-like facts for.</summary>
+    Task<DiscordFactHolders> GetFactHoldersAsync(CancellationToken cancellationToken = default);
+
+    /// <summary><c>POST discord/status</c>: the bot serves this server; its open problems.</summary>
+    Task ReportStatusAsync(DiscordStatusRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary><c>GET discord/tickets/{n}/transcript</c>: the TXT transcript; null when there is no such ticket.</summary>
+    Task<string?> GetTranscriptAsync(long number, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The <c>importer</c> caller's view of Support, set only for the migration window.</summary>

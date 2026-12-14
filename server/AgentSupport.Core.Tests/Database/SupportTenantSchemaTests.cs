@@ -247,6 +247,8 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "vw_support_ticket_events", "vw_support_ticket_refs", "vw_support_attachments", "vw_support_upload_records",
             "vw_support_transport_bindings", "vw_support_delivery_owners", "vw_support_deliveries",
             "vw_support_discord_settings", "vw_support_jobs", "vw_support_legacy_map", "vw_support_ticket_summary",
+            // The Ticket Bot (0004_ticket_bot.sql).
+            "vw_support_discord_status", "vw_support_discord_catchup",
         };
         // Every view is either in this list or one of the deliberately global reads, so a new view can't skip it. The
         // standalone core's are global: accounts, logins and sessions belong to the instance, not to a tenant, and its
@@ -330,6 +332,9 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "fn_support_set_member_role(p_tenant_id uuid, p_actor uuid, p_account_id uuid, p_role text)",
             "fn_support_set_member_facts(p_tenant_id uuid, p_account_id uuid, p_discord_admin boolean, p_discord_role_ids bigint[])",
             "fn_support_set_community_staff_roles(p_tenant_id uuid, p_actor uuid, p_application_id bigint, p_support_role_id bigint, p_admin_role_id bigint)",
+            // The Ticket Bot (0004_ticket_bot.sql).
+            "fn_support_set_discord_ticket_mode(p_tenant_id uuid, p_application_id bigint, p_guild_id bigint, p_mode text)",
+            "fn_support_report_discord_status(p_tenant_id uuid, p_application_id bigint, p_guild_id bigint, p_problems jsonb)",
         ];
 
         var actual = (await db.RuntimeRowsAsync(

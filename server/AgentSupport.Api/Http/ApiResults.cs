@@ -84,6 +84,10 @@ public static class ApiResults
         {
             return BadRequest(bad.Message);
         }
+        catch (ApiRefusalException refused)
+        {
+            return Error(refused.Status, refused.Code, refused.Detail);
+        }
         catch (Storage.AttachmentRefusedException refused)
         {
             return Error(refused.Status, refused.Code, refused.Message);

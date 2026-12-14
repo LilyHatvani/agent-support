@@ -50,6 +50,7 @@ public static class SupportApiComposition
         // The standalone core: accounts and their sessions, communities and their members (0003_standalone.sql).
         services.TryAddSingleton(sp => new SupportAccountStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton(sp => new SupportCommunityStore(sp.GetRequiredService<NpgsqlDataSource>()));
+        services.TryAddSingleton(sp => new SupportDiscordBotStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton<StandaloneSettings>();
         services.TryAddSingleton<SupportSessions>();
 
@@ -78,6 +79,8 @@ public static class SupportApiComposition
         services.AddSingleton(sp => new StaffCapabilityResolver(sp.GetRequiredService<ICapabilitySource>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<TenantCapabilities>();
         services.AddSingleton<PersonSettler>();
+        services.AddSingleton<BotActors>();
+        services.AddSingleton<Transcripts>();
 
         // Support's bucket and the pipeline over it.
         services.TryAddSingleton<ISupportObjectStore>(sp => new S3SupportObjectStore(sp.GetRequiredService<IConfiguration>()));
@@ -122,6 +125,7 @@ public static class SupportApiComposition
         app.MapStaffRoutes();
         app.MapPlatformRoutes();
         app.MapBotRoutes();
+        app.MapCommunityBotRoutes();
         app.MapMigratorRoutes();
         return app;
     }

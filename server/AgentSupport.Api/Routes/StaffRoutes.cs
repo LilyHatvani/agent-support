@@ -36,6 +36,7 @@ public static class StaffRoutes
         staff.MapGet("/tickets", List);
         staff.MapGet("/tickets/{number:long}", Get);
         staff.MapGet("/tickets/{number:long}/messages", Messages);
+        staff.MapGet("/tickets/{number:long}/transcript", Transcript);
         staff.MapPost("/tickets/{number:long}/messages", Send);
         staff.MapPatch("/tickets/{number:long}", Update);
         staff.MapPost("/tickets/{number:long}/assign", Assign);
@@ -100,6 +101,13 @@ public static class StaffRoutes
 
     private static async Task<IResult> Get(HttpContext http, long number, TicketViews views) =>
         await views.StaffTicketAsync(http.Person(), number, http.RequestAborted) is { } ticket ? ApiResults.Ok(ticket) : ApiResults.NotFound();
+
+    /// <summary>The ticket's TXT transcript: the public thread, as the requester's copy is (D-28); never an internal note.</summary>
+    private static async Task<IResult> Transcript(HttpContext http, long number, Transcripts transcripts)
+    {
+        var person = http.Person();
+        return await transcripts.TextAsync(person.Tenant, number, http.RequestAborted) is { } text ? Transcripts.File(number, text) : ApiResults.NotFound();
+    }
 
     private static async Task<IResult> Messages(HttpContext http, long number, TicketViews views)
     {

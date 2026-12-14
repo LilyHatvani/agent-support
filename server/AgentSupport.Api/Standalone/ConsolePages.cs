@@ -42,7 +42,11 @@ internal static class ConsolePages
         app.MapGet("/c/{key}/tickets/{number:long}", MyTicket);
         app.MapGet("/c/{key}/tickets/{number:long}/files/{attachmentId:guid}", (HttpContext h, string key, long number, Guid attachmentId,
             PersonSettler s, ISupportTicketStore t, AttachmentPipeline a) => FileAsync(h, key, number, attachmentId, SupportAudience.Requester, s, t, a));
+        app.MapGet("/c/{key}/tickets/{number:long}/transcript", (HttpContext h, string key, long number, PersonSettler settler, TicketViews views,
+            AgentSupport.Api.Routes.Transcripts transcripts) => TranscriptAsync(h, key, number, SupportAudience.Requester, settler, views, transcripts));
         app.MapGet("/c/{key}/inbox", Inbox);
+        app.MapGet("/c/{key}/inbox/{number:long}/transcript", (HttpContext h, string key, long number, PersonSettler settler, TicketViews views,
+            AgentSupport.Api.Routes.Transcripts transcripts) => TranscriptAsync(h, key, number, SupportAudience.Staff, settler, views, transcripts));
         app.MapGet("/c/{key}/inbox/{number:long}", StaffTicket);
         app.MapGet("/c/{key}/inbox/{number:long}/files/{attachmentId:guid}", (HttpContext h, string key, long number, Guid attachmentId,
             PersonSettler s, ISupportTicketStore t, AttachmentPipeline a) => FileAsync(h, key, number, attachmentId, SupportAudience.Staff, s, t, a));
@@ -227,7 +231,7 @@ internal static class ConsolePages
             <p><a href="/c/{H(key)}/tickets">← My tickets</a></p>
             <div class="page-head">
               <h1><span class="num">#{t.Number}</span> {H(t.Subject)}</h1>
-              <p class="meta">{H(t.Category?.Name ?? "")} {Desk.StatusBadge(t.Status, t.ReopenRequest is { State: "pending" })}</p>
+              <p class="meta">{H(t.Category?.Name ?? "")} {Desk.StatusBadge(t.Status, t.ReopenRequest is { State: "pending" })} · <a href="/c/{H(key)}/tickets/{number}/transcript">Download transcript</a></p>
             </div>
             <div class="ticket-main narrow">{thread}{action}</div>
             """, bucket);
@@ -293,7 +297,7 @@ internal static class ConsolePages
             <p><a href="/c/{H(key)}/inbox">← Inbox</a></p>
             <div class="page-head">
               <h1><span class="num">#{t.Number}</span> {H(t.Subject)}</h1>
-              <p class="meta">{H(t.Requester.DisplayName)} · {(t.Origin == "discord" ? "from Discord" : "from the web")} {Desk.StatusBadge(t.Status, t.ReopenRequest is { State: "pending" })}{Desk.PriorityBadge(t.Priority)}</p>
+              <p class="meta">{H(t.Requester.DisplayName)} · {(t.Origin == "discord" ? "from Discord" : "from the web")} {Desk.StatusBadge(t.Status, t.ReopenRequest is { State: "pending" })}{Desk.PriorityBadge(t.Priority)} · <a href="/c/{H(key)}/inbox/{number}/transcript">Download transcript</a></p>
             </div>
             <div class="ticket">
               <div class="ticket-main">
@@ -337,7 +341,7 @@ internal static class ConsolePages
 
     private static async Task<IResult> Settings(HttpContext http, string key, IConfiguration c, PersonSettler settler,
         ISupportCategoryStore categories, SupportCommunityStore communities, TenantCapabilities capabilities, SupportAccountStore accounts,
-        ISupportTransportStore transport, BotApplicationSetting bot)
+        ISupportTransportStore transport, BotApplicationSetting bot, SupportDiscordBotStore botStore)
     {
         // Staff, and the community's managers (its owners, and the instance's owner even with no role here: a recovered
         // owner gives themselves one from this page).
@@ -374,16 +378,24 @@ internal static class ConsolePages
                       <button class="button small ghost" type="submit">Remove</button>{Desk.Refusal}</form></li>
                     """);
             }
-            var roles = bot.Id is { } app && community is not null
-                ? await transport.GetSettingsAsync(person.Tenant.Id, app, community.GuildId, http.RequestAborted)
+            var d = bot.Id is { } app && community is not null
+                ? await CommunityRoutes.DiscordStateAsync(person.Tenant, community.GuildId, app, transport, botStore, http.RequestAborted)
                 : null;
-            var discordForm = bot.Id is null
+            var discordForm = d is null
                 ? "<p class=\"meta\">Staff by Discord role come with the community's bot: once it's set up (HELPDESK_BOT_APPLICATION_ID), its server's Administrators and the support role you pick here are staff too.</p>"
                 : $"""
-                  <form class="fields" method="post" data-api="PUT /api/communities/{H(key)}/discord" data-after="reload">
-                    <label>Support role id<input name="supportRoleId" inputmode="numeric" pattern="[0-9]*" value="{roles?.SupportRoleId}"></label>
-                    <label>Admin role id<input name="adminRoleId" inputmode="numeric" pattern="[0-9]*" value="{roles?.AdminRoleId}"></label>
+                  {BotStatus(d)}
+                  <form class="fields" method="post" data-api="PUT /api/communities/{H(key)}/discord" data-after="reload" data-changed-only>
+                    <label>Support role id<input name="supportRoleId" inputmode="numeric" pattern="[0-9]*" value="{d.SupportRoleId}"></label>
+                    <label>Admin role id<input name="adminRoleId" inputmode="numeric" pattern="[0-9]*" value="{d.AdminRoleId}"></label>
                     <p class="meta">The server's Administrators and members with either role are staff here, as on Discord. Empty clears a role.</p>
+                    {Desk.Select("ticketMode", "Each ticket gets", [("channel", "A private channel"), ("thread", "A private thread")], d.TicketMode)}
+                    <p class="meta">A thread keeps a busy server's channel list short. Anyone who can manage threads in the panel's channel can read every ticket thread there.</p>
+                    <label>Channel category id for ticket channels<input name="ticketChannelCategoryId" inputmode="numeric" pattern="[0-9]*" value="{d.TicketChannelCategoryId}"></label>
+                    <label>Log channel id<input name="logChannelId" inputmode="numeric" pattern="[0-9]*" value="{d.LogChannelId}"></label>
+                    <label>Open tickets per person (0 is no cap)<input name="maxOpenPerRequester" inputmode="numeric" pattern="[0-9]*" value="{d.MaxOpenPerRequester}"></label>
+                    <label>Welcome message<textarea name="welcomeMessage" maxlength="2000" rows="3">{H(d.WelcomeMessage)}</textarea></label>
+                    <p class="meta">The same settings as /ticket-setup config in Discord. The log channel gets each opened and closed ticket, with its transcript.</p>
                     <div class="row end">{Desk.Refusal}<button class="button primary" type="submit">Save</button></div>
                   </form>
                   """;
@@ -419,6 +431,40 @@ internal static class ConsolePages
               {staffPart}
             </div>
             """);
+    }
+
+    /// <summary>What the bot last said about the server: never silent about a problem it can't fix, or about a bot never seen.</summary>
+    private static string BotStatus(CommunityRoutes.DiscordBody d)
+    {
+        var lines = new StringBuilder();
+        if (d.DeliveriesOwnedElsewhere)
+            lines.Append("<p class=\"notice warn\">This community's Discord messages belong to another bot application than the one this desk runs (HELPDESK_BOT_APPLICATION_ID changed). Web replies aren't sent to Discord until it's set back.</p>");
+        if (d.BotSeenAt is not { } seen)
+            lines.Append("<p class=\"meta\">The bot hasn't reported from this server yet. Invite it, and check it's running.</p>");
+        else
+            lines.Append($"<p class=\"meta\">The bot last reported from this server {H(seen.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture))}.</p>");
+        foreach (var p in d.Problems)
+            lines.Append($"<p class=\"notice warn\">{H(p.Detail ?? p.Code)}</p>");
+        return lines.ToString();
+    }
+
+    // ===== Transcripts =====
+
+    /// <summary>
+    /// A ticket's TXT transcript for its reader (D-28): the requester's own ticket, or any of the community's for staff; the
+    /// same public-thread text either way. Anything else is the not-found page.
+    /// </summary>
+    private static async Task<IResult> TranscriptAsync(HttpContext http, string key, long number, SupportAudience audience, PersonSettler settler,
+        TicketViews views, AgentSupport.Api.Routes.Transcripts transcripts)
+    {
+        var (person, refused) = await SettleAsync(http, settler, key, audience);
+        if (person is null) return refused!;
+        var visible = audience == SupportAudience.Staff
+            ? await views.StaffTicketAsync(person, number, http.RequestAborted) is not null
+            : await views.RequesterTicketAsync(person, number, http.RequestAborted) is not null;
+        if (!visible || await transcripts.TextAsync(person.Tenant, number, http.RequestAborted) is not { } text)
+            return NotFoundPage(http.RequestServices.GetRequiredService<IConfiguration>());
+        return AgentSupport.Api.Routes.Transcripts.File(number, text);
     }
 
     // ===== Files =====
