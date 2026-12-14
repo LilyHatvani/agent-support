@@ -17,6 +17,7 @@ public sealed partial class TicketBot
     /// </summary>
     public async Task OnInteractionAsync(BotInteraction i, CancellationToken ct)
     {
+        if (_communities.TryGetValue(i.GuildId, out var known)) NoteStaff(known, i.Member);
         try
         {
             switch (i.Kind)
@@ -288,6 +289,13 @@ public sealed partial class TicketBot
         {
             return "Discord didn't answer, so no ticket was opened. Try again in a moment.";
         }
+        catch (DiscordRestException refused)
+        {
+            // Discord refused the channel itself (a category at its 50-channel limit, a thread asked for inside a thread):
+            // answered, and said in the console with Discord's own words.
+            await ProblemAsync(i.GuildId, "ticket_channels", TicketText.Cut($"Discord refused a ticket's channel: {refused.Message}", 300), ct);
+            return "Discord didn't let the bot make your ticket's channel here. " + Portal(community);
+        }
         await ProblemAsync(i.GuildId, "ticket_channels", null, ct);
 
         DiscordTicket ticket;
@@ -343,6 +351,9 @@ public sealed partial class TicketBot
             var channel = await _discord.GetChannelAsync(parent, ct);
             var roles = await _discord.RolesAsync(community.GuildId, ct);
             var staff = StaffRoles(community).ToHashSet();
+            // The bot's own role has Manage Threads (it asks for it): it is the bot, not a reader.
+            foreach (var (role, botUser) in await _discord.BotRolesAsync(community.GuildId, ct))
+                if (botUser == _options.BotUserId || botUser == _options.ApplicationId) staff.Add(role);
             var everyone = roles.GetValueOrDefault(community.GuildId);
             var overwrites = channel?.Overwrites ?? [];
             var everyoneOverwrite = overwrites.FirstOrDefault(o => o.Type == 0 && o.Id == community.GuildId);
@@ -516,8 +527,15 @@ public sealed partial class TicketBot
             return $"Ticket **#{number}** is open again, but its channel couldn't be made; it continues on the web desk.";
         }
         _ticketChannels[channel] = new TicketChannel(i.GuildId, number, thread);
-        await _discord.SendMessageAsync(channel, TicketText.Welcome(number, ticket.Subject, null, "This ticket is open again.",
-            community.TicketUrl(number), requester, thread ? staffRoles : []), null, ct);
+        try
+        {
+            await _discord.SendMessageAsync(channel, TicketText.Welcome(number, ticket.Subject, null, "This ticket is open again.",
+                community.TicketUrl(number), requester, thread ? staffRoles : []), null, ct);
+        }
+        catch (Exception ex) when (ex is DiscordRestException or DiscordNoAnswerException)
+        {
+            _log.Info($"Reopened ticket #{number}'s welcome wasn't posted: {ex.Message}");
+        }
         await LogAsync(community, TicketText.Log("Ticket reopened", $"**#{number}** · reopened by <@{DiscordRest.Id(i.Member.UserId)}>", TicketText.Gold), null, ct);
         return $"Ticket **#{number}** is open again: <#{DiscordRest.Id(channel)}>";
     }

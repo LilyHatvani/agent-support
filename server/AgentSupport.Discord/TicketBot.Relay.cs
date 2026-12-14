@@ -85,7 +85,17 @@ public sealed partial class TicketBot
                 ["nonce"] = d.Nonce,
                 ["enforce_nonce"] = true,
             };
-            var sent = await _discord.SendMessageAsync(d.ChannelId, body, files, ct);
+            ulong sent;
+            try
+            {
+                sent = await _discord.SendMessageAsync(d.ChannelId, body, files, ct);
+            }
+            catch (DiscordRestException archived) when (archived.Code == 50083)
+            {
+                // A thread closed and archived, then reopened on the web: it is brought back for the reply.
+                await _discord.ModifyChannelAsync(d.ChannelId, new JsonObject { ["archived"] = false, ["locked"] = false }, ct);
+                sent = await _discord.SendMessageAsync(d.ChannelId, body, files, ct);
+            }
             _goneOnce.TryRemove(d.ChannelId, out _);
             await community.Client.MarkDeliveredAsync(d.Id, sent, ct);
             await ProblemAsync(community.GuildId, "relay_refused", null, ct);

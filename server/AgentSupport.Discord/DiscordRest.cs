@@ -180,6 +180,14 @@ public sealed class DiscordRest
 
     // ---- the server ----
 
+    /// <summary>The roles that belong to a bot (an integration's managed role, <c>tags.bot_id</c>): role id → that bot's user id.</summary>
+    public async Task<IReadOnlyDictionary<ulong, ulong>> BotRolesAsync(ulong guildId, CancellationToken ct)
+    {
+        var roles = await SendAsync(HttpMethod.Get, $"guilds/{Id(guildId)}/roles", null, ct) as JsonArray;
+        return (roles ?? []).OfType<JsonObject>().Where(r => r["tags"]?["bot_id"] is not null)
+            .ToDictionary(r => ParseId(r["id"]), r => ParseId(r["tags"]!["bot_id"]));
+    }
+
     /// <summary>Each role's id and permission bits.</summary>
     public async Task<IReadOnlyDictionary<ulong, ulong>> RolesAsync(ulong guildId, CancellationToken ct)
     {

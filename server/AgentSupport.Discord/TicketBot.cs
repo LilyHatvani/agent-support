@@ -46,6 +46,8 @@ public sealed partial class TicketBot
     private readonly ConcurrentDictionary<ulong, string> _reportedProblems = new();
     private readonly ConcurrentDictionary<(ulong Guild, ulong User), DiscordMemberFact> _unreportedFacts = new();
     private readonly ConcurrentDictionary<ulong, DateTimeOffset> _reconciledAt = new();
+    private readonly ConcurrentDictionary<ulong, (ulong Guild, ulong FromMessage)> _uncaptured = new();
+    private readonly ConcurrentDictionary<(ulong Guild, ulong User), byte> _knownStaff = new();
     private readonly ConcurrentDictionary<(ulong Guild, ulong Channel), bool> _logChannelChecked = new();
 
     /// <summary>How often a community's staff facts are re-checked in full, besides reconnects (a missed role event is caught within it).</summary>
@@ -146,6 +148,7 @@ public sealed partial class TicketBot
     {
         if (message.Author.IsBot || !_ticketChannels.TryGetValue(message.ChannelId, out var t) || t.GuildId != message.GuildId) return;
         if (!_communities.TryGetValue(message.GuildId, out var community)) return;
+        NoteStaff(community, message.Author);
         await CaptureAsync(community, message, ct);
     }
 
@@ -191,8 +194,16 @@ public sealed partial class TicketBot
             _reconciledAt.TryRemove(guildId, out _);
         }
         await ReportFactAsync(community, fact, ct);
-        if (!fact.Present || (!fact.IsAdministrator && !fact.RoleIds.Intersect(StaffRoles(community)).Any()))
-            await LeaveThreadsAsync(community, userId, ct);
+        var isStaff = fact.Present && (fact.IsAdministrator || fact.RoleIds.Intersect(StaffRoles(community)).Any());
+        // Only someone the bot knew as staff leaves the threads: an ordinary member's change costs nothing.
+        if (isStaff) _knownStaff[(guildId, userId)] = 0;
+        else if (_knownStaff.TryRemove((guildId, userId), out _)) await LeaveThreadsAsync(community, userId, ct);
+    }
+
+    /// <summary>Remembers who the bot has seen as staff, so their losing it takes them out of ticket threads.</summary>
+    internal void NoteStaff(Community community, BotMember member)
+    {
+        if (member.IsAdministrator || member.RoleIds.Intersect(StaffRoles(community)).Any()) _knownStaff[(community.GuildId, member.UserId)] = 0;
     }
 
     /// <summary>Reports one member's facts; one the service didn't take is kept and sent again, never dropped.</summary>
@@ -210,11 +221,19 @@ public sealed partial class TicketBot
         }
     }
 
-    /// <summary>Sends the member facts the service didn't take before (a restart, a deploy). Runs with every relay pass.</summary>
+    /// <summary>
+    /// Sends again what the service didn't take before (a restart, a deploy): member facts, and the channels whose messages
+    /// it didn't record, caught up from the first one missed. Runs with every relay pass.
+    /// </summary>
     public async Task FlushFactsAsync(CancellationToken ct)
     {
         foreach (var ((guild, _), fact) in _unreportedFacts)
             if (_communities.TryGetValue(guild, out var community)) await ReportFactAsync(community, fact, ct);
+        foreach (var (channel, (guild, from)) in _uncaptured)
+        {
+            if (!_uncaptured.TryRemove(new KeyValuePair<ulong, (ulong, ulong)>(channel, (guild, from)))) continue;
+            if (_communities.TryGetValue(guild, out var community)) await CatchUpAsync(community, ct, channel, from);
+        }
     }
 
     /// <summary>
@@ -415,7 +434,10 @@ public sealed partial class TicketBot
                     var members = await _discord.MembersAsync(guildId, after, ct);
                     foreach (var (user, roles, isBot) in members)
                         if (!isBot && (user == owner || roles.Any(r => staffRoles.Contains(r) || adminRoles.Contains(r))))
+                        {
                             facts[user] = new DiscordMemberFact(user, Admin(user, roles), roles);
+                            _knownStaff[(guildId, user)] = 0;
+                        }
                     if (members.Count < 1000) break;
                     after = members[^1].UserId;
                 }
@@ -429,6 +451,8 @@ public sealed partial class TicketBot
             foreach (var batch in facts.Values.Chunk(500))
                 await community.Client.ReportMemberFactsAsync(new DiscordMemberFactsRequest(guildId, batch), ct);
             _reconciledAt[guildId] = DateTimeOffset.UtcNow;
+            foreach (var f in facts.Values.Where(f => !f.Present || (!f.IsAdministrator && !f.RoleIds.Any(r => staffRoles.Contains(r)))))
+                if (_knownStaff.TryRemove((guildId, f.UserId), out _)) await LeaveThreadsAsync(community, f.UserId, ct);
         }
         catch (Exception ex) when (ex is SupportServiceException or DiscordRestException or DiscordNoAnswerException)
         {
@@ -471,13 +495,20 @@ public sealed partial class TicketBot
             // The channel isn't a ticket's any more (closed and unbound elsewhere).
             _ticketChannels.TryRemove(message.ChannelId, out _);
         }
+        catch (SupportServiceException ex)
+        {
+            // The desk didn't take it (a restart, a deploy): never dropped. The channel is caught up again from this
+            // message with the next relay pass, once the desk answers (capture is once per Discord message id).
+            _uncaptured.AddOrUpdate(message.ChannelId, (message.GuildId, message.Id), (_, was) => (was.Guild, Math.Min(was.FromMessage, message.Id)));
+            _log.Info($"A message in ticket channel {message.ChannelId} waits for the desk: {ex.Message}");
+        }
     }
 
     /// <summary>
     /// Every live ticket channel of the community: a channel that went while the bot was away closes its ticket; the rest
     /// have every message posted after the last one recorded captured now, once.
     /// </summary>
-    internal async Task CatchUpAsync(Community community, CancellationToken ct)
+    internal async Task CatchUpAsync(Community community, CancellationToken ct, ulong? onlyChannel = null, ulong? fromMessage = null)
     {
         IReadOnlyList<DiscordCatchupChannel> channels;
         try
@@ -490,7 +521,7 @@ public sealed partial class TicketBot
             return;
         }
         var authors = new Dictionary<ulong, BotMember>();
-        foreach (var c in channels)
+        foreach (var c in channels.Where(c => onlyChannel is null || c.ChannelId == onlyChannel))
         {
             try
             {
@@ -502,7 +533,8 @@ public sealed partial class TicketBot
                     continue;
                 }
                 _ticketChannels[c.ChannelId] = new TicketChannel(community.GuildId, c.Number, channel.Type == DiscordChannelTypes.PrivateThread);
-                var after = c.LastDiscordMessageId ?? c.ChannelId;
+                // From a message the desk didn't take (it was down), even when a later one was taken since.
+                var after = fromMessage is { } from ? Math.Min(from - 1, c.LastDiscordMessageId ?? c.ChannelId) : c.LastDiscordMessageId ?? c.ChannelId;
                 for (var page = 0; page < 100; page++)
                 {
                     var messages = await _discord.MessagesAfterAsync(c.ChannelId, after, ct);

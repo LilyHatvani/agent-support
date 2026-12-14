@@ -68,7 +68,13 @@ public sealed class BotHarness : IAsyncDisposable
         var guild = Snowflake();
         var admin = Snowflake();
         var support = Snowflake();
-        Discord.Roles[guild] = new Dictionary<ulong, ulong> { [guild] = 0, [admin] = DiscordPermissions.Administrator, [support] = 0 };
+        // As on Discord: the bot's own managed role holds what it was invited with, Manage Threads included.
+        var botRole = Snowflake();
+        Discord.Roles[guild] = new Dictionary<ulong, ulong>
+        {
+            [guild] = DiscordPermissions.ViewChannel, [admin] = DiscordPermissions.Administrator, [support] = 0, [botRole] = DiscordPermissions.Invite,
+        };
+        Discord.BotRoles[botRole] = BotUser;
         Discord.Members[guild] = new();
         Discord.Members[guild][owner] = ("Owner", [admin]);
         return (guild, admin, support);

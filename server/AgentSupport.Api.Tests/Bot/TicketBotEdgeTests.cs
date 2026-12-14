@@ -460,6 +460,45 @@ public sealed class TicketBotEdgeTests(SupportDatabaseFixture db) : IClassFixtur
         Assert.Contains("123456789012345678", relayed.Content);
     }
 
+    [Fact]
+    public async Task A_message_the_desk_missed_while_restarting_is_recorded_with_the_next_relay_pass()
+    {
+        var s = await ConnectedAsync();
+        var member = _h.Member(s.Guild, Snowflake(), "Yan");
+        var (channel, number) = await OpenAsync(s, member);
+        var first = _h.Discord.Post(channel, member.UserId, "Yan", "Said while the desk was down.");
+        _h.ServiceOutage.FailPathsContaining = $"/channels/{BotHarness.Id(channel)}/messages";
+        await _h.Bot.OnMessageAsync(new BotMessage(first.Id, s.Guild, channel, member, first.Content, []), _ct);
+        _h.ServiceOutage.FailPathsContaining = null;
+        // A later message is taken; the missed one must not be skipped because of it.
+        var second = _h.Discord.Post(channel, member.UserId, "Yan", "And after.");
+        await _h.Bot.OnMessageAsync(new BotMessage(second.Id, s.Guild, channel, member, second.Content, []), _ct);
+        await _h.Bot.RelayOnceAsync(_ct);
+        var web = await _h.Host.SignedInAsync(BotHarness.Id(member.UserId), "Yan");
+        var thread = await Json(await web.GetAsync($"/api/helpdesk/tenants/{s.Key}/me/tickets/{number}/messages", _ct));
+        // Each once; the missed one is recorded when the desk answers again, after the later one.
+        var texts = thread.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("content").GetString()).ToArray();
+        Assert.Equal(["Details here.", "And after.", "Said while the desk was down."], texts);
+    }
+
+    [Fact]
+    public async Task A_thread_closed_in_Discord_and_reopened_on_the_web_comes_back_for_the_next_reply()
+    {
+        var s = await ConnectedAsync(mode: "thread");
+        var member = _h.Member(s.Guild, Snowflake(), "Zed");
+        var (thread, number) = await OpenAsync(s, member);
+        await _h.Bot.OnInteractionAsync(_h.Component(s.Guild, thread, member, $"ticket:close:{number}"), _ct);
+        Assert.True(_h.Discord.Channels[thread].Archived);
+        var reopened = await s.OwnerWeb.PostAsJsonAsync($"/api/helpdesk/tenants/{s.Key}/staff/tickets/{number}/reopen", new { note = "One more thing." }, _ct);
+        Assert.Equal(HttpStatusCode.OK, reopened.StatusCode);
+        var reply = await s.OwnerWeb.PostAsJsonAsync($"/api/helpdesk/tenants/{s.Key}/staff/tickets/{number}/messages",
+            new { content = "Following up.", visibility = "public", clientMessageId = Guid.NewGuid().ToString("N") }, _ct);
+        Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+        await _h.Bot.RelayOnceAsync(_ct);
+        Assert.False(_h.Discord.Channels[thread].Archived);
+        Assert.Contains(_h.Discord.In(thread), m => m.AuthorBot && m.Content.Contains("Following up.", StringComparison.Ordinal));
+    }
+
     private static async Task AssertNotFound(Func<Task> call)
     {
         var refused = await Assert.ThrowsAsync<SupportServiceException>(call);

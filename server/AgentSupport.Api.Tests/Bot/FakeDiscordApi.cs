@@ -44,6 +44,9 @@ public sealed class FakeDiscordApi : HttpMessageHandler
     /// <summary>Per server: role id → permission bits (the server's own id is @everyone).</summary>
     public ConcurrentDictionary<ulong, Dictionary<ulong, ulong>> Roles { get; } = new();
 
+    /// <summary>Roles that belong to a bot (an integration's managed role): role id → that bot's user id.</summary>
+    public ConcurrentDictionary<ulong, ulong> BotRoles { get; } = new();
+
     /// <summary>Per server: member id → (name, roles).</summary>
     public ConcurrentDictionary<ulong, ConcurrentDictionary<ulong, (string Name, ulong[] Roles)>> Members { get; } = new();
 
@@ -116,6 +119,7 @@ public sealed class FakeDiscordApi : HttpMessageHandler
                 return Ok(new JsonArray((Roles.GetValueOrDefault(ulong.Parse(g, CultureInfo.InvariantCulture)) ?? []).Select(r => (JsonNode)new JsonObject
                 {
                     ["id"] = Id(r.Key), ["permissions"] = r.Value.ToString(CultureInfo.InvariantCulture),
+                    ["tags"] = BotRoles.TryGetValue(r.Key, out var bot) ? new JsonObject { ["bot_id"] = Id(bot) } : null,
                 }).ToArray()));
             case ("GET", "guilds") when seg is [_, var g, "members", var u]:
             {
@@ -164,6 +168,7 @@ public sealed class FakeDiscordApi : HttpMessageHandler
             case ("POST", "messages"):
             {
                 var body = (JsonObject)json!;
+                if (channel.Archived) return Error(HttpStatusCode.BadRequest, 50083, "Thread is archived");
                 lock (_gate)
                 {
                     if (body["enforce_nonce"]?.GetValue<bool>() == true && body["nonce"]?.GetValue<string>() is { } nonce
