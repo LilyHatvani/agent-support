@@ -50,6 +50,8 @@ public static class SupportApiComposition
         // The standalone core: accounts and their sessions, communities and their members (0003_standalone.sql).
         services.TryAddSingleton(sp => new SupportAccountStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton(sp => new SupportCommunityStore(sp.GetRequiredService<NpgsqlDataSource>()));
+        // Requests: bug reports, feature requests, feedback (0005_requests.sql).
+        services.TryAddSingleton(sp => new AgentSupport.Core.Requests.SupportRequestStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton<StandaloneSettings>();
         services.TryAddSingleton<SupportSessions>();
 
@@ -120,6 +122,7 @@ public static class SupportApiComposition
         app.MapHealthEndpoints();
         app.MapRequesterRoutes();
         app.MapStaffRoutes();
+        app.MapRequestRoutes();
         app.MapPlatformRoutes();
         app.MapBotRoutes();
         app.MapMigratorRoutes();

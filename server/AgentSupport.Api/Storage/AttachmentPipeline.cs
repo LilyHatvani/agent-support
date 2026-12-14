@@ -293,6 +293,10 @@ public sealed class AttachmentPipeline(ISupportObjectStore objects, ISupportUplo
     public Task<(string Url, DateTimeOffset ExpiresAt)> DownloadAsync(SupportAttachmentLocation file) =>
         objects.PresignDownloadAsync(file.ObjectKey, file.Attachment.FileName, file.Attachment.ContentType, DownloadLifetime);
 
+    /// <summary>A signed, short download for a request filing's file its reader was admitted to.</summary>
+    public Task<(string Url, DateTimeOffset ExpiresAt)> DownloadAsync(AgentSupport.Core.Requests.RequestFileRecord file) =>
+        objects.PresignDownloadAsync(file.ObjectKey, file.FileName, file.ContentType, DownloadLifetime);
+
     public async Task DeleteQuietlyAsync(IEnumerable<string> keys)
     {
         foreach (var key in keys.Distinct(StringComparer.Ordinal))
