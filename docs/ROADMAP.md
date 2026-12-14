@@ -20,7 +20,7 @@ Step counts are desktop / phone.
 ## AS1 — the engine moves in
 
 The ticket engine arrives as a clean import from one pinned Echo of Dreams commit
-([0003](decisions/0003-home-and-engine-import.md)). **Imported 2026-12-14** from its tip (`2ec9a759042e`): the owner
+([0003](decisions/0003-home-and-engine-import.md)). **Imported 2026-12-14** from its tip (the commit is in REUSE.md): the owner
 withdrew the cutover that the import was to wait for, so the new system is built and tested here first and Echo of
 Dreams integrates after (0003's amendment).
 

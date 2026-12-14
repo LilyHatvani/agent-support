@@ -49,7 +49,7 @@ public sealed class AdapterContractTests
         await client.NotificationAsync(new NotificationRequest("7", SupportAdapterVocabulary.NotifyStaffReply, 12, "waiting"), "a1b2c3", CancellationToken.None);
 
         var sent = Assert.Single(requests);
-        Assert.Equal("http://adminapi.test/api/internal/support/notifications", sent.RequestUri!.ToString());
+        Assert.Equal("http://platform.test/api/internal/support/notifications", sent.RequestUri!.ToString());
         Assert.Equal(Secret, sent.Headers.GetValues(SupportAdapter.SecretHeader).Single());
         Assert.Equal("a1b2c3", sent.Headers.GetValues(SupportAdapter.IdempotencyKeyHeader).Single());
         Assert.False(sent.Headers.Contains("X-Internal-Secret"));
@@ -84,7 +84,7 @@ public sealed class AdapterContractTests
         var recorder = new Recorder(answer);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [TenantAdapterClient.UrlVariable] = "http://adminapi.test",
+            [TenantAdapterClient.UrlVariable] = "http://platform.test",
             [SupportAdapter.SecretVariable] = Secret,
         }).Build();
         return (new TenantAdapterClient(new Factory(recorder), configuration), recorder.Requests);

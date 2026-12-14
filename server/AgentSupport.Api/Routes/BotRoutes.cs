@@ -548,7 +548,7 @@ public static class BotRoutes
         var ct = http.RequestAborted;
         if (bot.Id is not { } app || !TrySnowflake(channelId, out var channel)) return Results.NoContent();
         if (await transport.TicketForChannelAsync(service.Tenant.Id, app, channel, ct) is not { } number) return Results.NoContent();
-        // Today's behaviour (TicketCommandService.cs:606-616): a channel deleted outside the bot closes its ticket as system.
+        // Today's behaviour: a channel deleted outside the bot closes its ticket as system.
         var result = await tickets.SetStatusAsync(service.Tenant.Id, number, null, StatusActor.System, TicketStatus.Closed, service.CallerId, ct);
         await transport.UnbindChannelAsync(service.Tenant.Id, number, "channel_deleted", null, service.CallerId, ct);
         if (result.Changed && await tickets.GetAsync(service.Tenant.Id, number, ct) is { } after)

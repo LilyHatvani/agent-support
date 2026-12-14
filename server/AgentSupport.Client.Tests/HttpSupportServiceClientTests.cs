@@ -35,7 +35,7 @@ public sealed class HttpSupportServiceClientTests
     private static (HttpSupportServiceClient Client, Recorder Recorder) Client(string caller, Func<HttpRequestMessage, HttpResponseMessage> answer)
     {
         var recorder = new Recorder(answer);
-        var http = new HttpClient(recorder) { BaseAddress = new Uri("http://supportapi.internal:8080/api/internal/helpdesk/") };
+        var http = new HttpClient(recorder) { BaseAddress = new Uri("http://support.internal:8080/api/internal/helpdesk/") };
         return (new HttpSupportServiceClient(http, new SupportServiceClientOptions(caller, Secret, "main")), recorder);
     }
 
@@ -52,7 +52,7 @@ public sealed class HttpSupportServiceClientTests
         Assert.Equal(153, filed.TicketId);
         var sent = Assert.Single(recorder.Requests);
         Assert.Equal(HttpMethod.Post, sent.Method);
-        Assert.Equal("http://supportapi.internal:8080/api/internal/helpdesk/tenants/main/filings", sent.Url);
+        Assert.Equal("http://support.internal:8080/api/internal/helpdesk/tenants/main/filings", sent.Url);
         Assert.Equal(SupportServiceCallers.Platform, sent.Headers[SupportServiceCallers.CallerHeader]);
         Assert.Equal(Secret, sent.Headers[SupportServiceCallers.SecretHeader]);
 

@@ -3412,7 +3412,7 @@ COMMENT ON FUNCTION support.fn_support_ingest_deliveries(UUID, BIGINT, JSONB) IS
 --     no longer recorded, or under another key (a removal or a replace committed since the service read it), it is SU409
 --     legacy_attachment_retry and nothing is written; the service then stores the bytes in full. It never inserts a row
 --     naming a key some other request may be deleting.
---   The uploader IS the message's author (the platform files a capture under the message's author, TicketCommandService, and its
+--   The uploader IS the message's author (the platform files a capture under the message's author, and its
 --     deletion moves both together). p_uploader_sub is optional: when sent it must name that author, as resolved through
 --     a merge (the platform's deleted-account sentinel '0' names the tenant's erased identity, or an author Support keeps pinned
 --     by an erasure), else SU422 legacy_uploader_mismatch. No identity is ever created from it. A system line (no

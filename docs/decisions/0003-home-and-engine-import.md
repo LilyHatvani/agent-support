@@ -6,8 +6,8 @@ is the owner's (2026-11-22, [0005](0005-hosted-and-self-hosted.md)); where the c
 **Amended 2026-12-14 (the owner's ruling):** no data migration and no cutover window. The new ticket system is built and
 tested here on its own first, its Discord bot included; Echo of Dreams integrates only after that, running in parallel
 with its own tickets, and its existing Discord bot keeps running. So the import didn't wait for a cutover: it was taken
-from Echo of Dreams' engine at its tip on 2026-12-14 (commit `2ec9a759042e`, recorded in [REUSE.md](../REUSE.md)), and
-the engine has been edited only here since.
+from Echo of Dreams' engine at its tip on 2026-12-14 (the commit is recorded in [REUSE.md](../REUSE.md)), and the
+engine has been edited only here since.
 
 ## Question
 
@@ -51,7 +51,10 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
   are configuration with no built-in default; the platform's three callers are `platform`, `bot` and `importer`, each
   with its fixed route set (declaring callers and their route sets in configuration is still to come); the engine logs
   through a small seam of its own; the boot migration is AgentKit.Postgres's run-once migrator. Still open for AS1: a
-  configurable schema name (the SQL names `support`), adoption by fingerprint, and the release image's tag.
+  configurable schema name (the SQL names `support`); adoption by fingerprint; the release image's tag; creating the
+  integrated tenant from its configured key (`0002` removes the seed and nothing creates one yet, so an instance with
+  `SUPPORT_INTEGRATED_TENANT_KEY` set stays not ready until the tenant exists); and the two logins below (today one
+  login migrates and every serving session takes the `support_runtime` role).
 
 ## The schema after the move
 
@@ -80,5 +83,5 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
 names) because it is the import's shape; CI's name check excepts that one file, and `0002`, in the same commit, renames
 every value, replaces every function and removes the seeded tenant while nothing has used it. A test migrates a fresh
 database and reads the whole catalog for the host's name. Without a cutover, no database holds rows `0002` would have to
-move today: by its code, Echo of Dreams' own copy of the schema holds one provisioning tenant and nothing else (its
-importer's secret was never set, so nothing could activate or fill it).
+move that anyone has asked to keep: the cutover that would have filled one was withdrawn. `0002` has not been run against
+rows in the old shape, and caller ids already stored in the append-only events keep their old text.

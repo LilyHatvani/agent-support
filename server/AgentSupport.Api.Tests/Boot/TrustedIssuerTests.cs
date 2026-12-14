@@ -38,6 +38,7 @@ public sealed class TrustedIssuerTests
     [InlineData(null, "https://account.test/jwks")]
     [InlineData("not a url", "https://account.test/jwks")]
     [InlineData("https://account.test", "http://account.test/jwks")]
+    [InlineData("https://account.test", "ftp://account.test/jwks")]
     public void A_half_made_or_unsafe_issuer_configuration_is_refused(string? issuer, string? jwks)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -62,6 +63,25 @@ public sealed class TrustedIssuerTests
 
         Assert.True(settings.IsConfigured);
         Assert.Equal("https://account.test", settings.Issuer);
+    }
+
+    [Fact]
+    public void Http_keys_are_read_only_from_the_loopback_interface_whatever_the_environment_says()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [SupportIdentity.IssuerVariable] = "http://localhost:5100",
+            [SupportTokenSettings.JwksUrlVariable] = "http://localhost:5100/jwks",
+        }).Build();
+        Assert.True(SupportTokenSettings.From(configuration, Production()).IsConfigured);
+
+        var development = new HostingEnvironment { EnvironmentName = Environments.Development };
+        var remote = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [SupportIdentity.IssuerVariable] = "http://account.test",
+            [SupportTokenSettings.JwksUrlVariable] = "http://account.test/jwks",
+        }).Build();
+        Assert.Throws<InvalidOperationException>(() => SupportTokenSettings.From(remote, development));
     }
 
     private static IHostEnvironment Production() => new HostingEnvironment { EnvironmentName = Environments.Production };

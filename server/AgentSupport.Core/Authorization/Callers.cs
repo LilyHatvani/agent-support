@@ -29,7 +29,7 @@ public sealed record DiscordStaffRoles(ulong GuildId, ulong? AdminRoleId, ulong?
 /// <summary>
 /// on the Discord transport, staff are the
 /// server's Administrator permission or the support / admin role configured for that server, today's rule
-/// (<c>TicketCommandService.cs</c> TicketCommandContext). The web inbox stays Tickets-only; this rule never grants a
+///. The web inbox stays Tickets-only; this rule never grants a
 /// web capability.
 /// </summary>
 public static class DiscordStaffRule
