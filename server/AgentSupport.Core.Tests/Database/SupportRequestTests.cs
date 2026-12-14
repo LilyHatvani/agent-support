@@ -546,6 +546,9 @@ public sealed class SupportRequestTests(SupportDatabaseFixture db) : IClassFixtu
 
         Assert.Equal("Not for now: Alice's case is special.", (await ViewAsync(desk, keep.Number, alice)).ResolutionNote);
         Assert.Null((await ViewAsync(desk, keep.Number, bob)).ResolutionNote);
+        // Rewritten for everyone on the same status: Bob reads it.
+        await Requests.SetStatusAsync(desk.Tenant, keep.Number, desk.Staff, "declined", null, null, "Not for now, for any of you.", null, Ct);
+        Assert.Equal("Not for now, for any of you.", (await ViewAsync(desk, keep.Number, bob)).ResolutionNote);
         await Requests.SetStatusAsync(desk.Tenant, keep.Number, desk.Staff, "planned", null, null, "Planned for spring.", null, Ct);
         Assert.Equal("Planned for spring.", (await ViewAsync(desk, keep.Number, bob)).ResolutionNote);
     }

@@ -62,8 +62,9 @@ public static class RequestAudience
         var arrived = arrivals.Select(e => e?.Id ?? long.MaxValue).Min();
         var arrivedAt = arrivals.Select(e => e?.CreatedAt ?? DateTimeOffset.MaxValue).Min();
         // The outcome staff wrote is the request's current word to its reporters, but not one written before they arrived
-        // (a declined request a report was merged into later): it was said to other people.
-        var resolution = request.StatusChangedAt >= arrivedAt ? request.ResolutionNote : null;
+        // (a declined request a report was merged into later): it was said to other people. Written again, or the status
+        // moved, after they arrived, it is theirs too.
+        var resolution = request.StatusChangedAt >= arrivedAt || request.ResolutionSetAt >= arrivedAt ? request.ResolutionNote : null;
 
         var timeline = new List<ReporterTimelineItem>();
         foreach (var e in events)

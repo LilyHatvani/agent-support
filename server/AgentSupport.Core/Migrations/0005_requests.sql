@@ -1207,6 +1207,11 @@ BEGIN
                 PERFORM support_refuse(409, 'request_changed_since');
             END IF;
         END LOOP;
+        -- An assignee who was erased since isn't put back.
+        IF v_e.detail -> 'before' ->> 'assignee' IS NOT NULL AND EXISTS (
+            SELECT 1 FROM support_identities i WHERE i.id = (v_e.detail -> 'before' ->> 'assignee')::uuid AND i.erased_at IS NOT NULL) THEN
+            PERFORM support_refuse(409, 'request_changed_since', 'The assignee it would put back is no longer here.');
+        END IF;
         UPDATE support_requests r
         SET title = CASE WHEN v_e.detail -> 'before' ? 'title' THEN v_e.detail -> 'before' ->> 'title' ELSE r.title END,
             priority = CASE WHEN v_e.detail -> 'before' ? 'priority' THEN v_e.detail -> 'before' ->> 'priority' ELSE r.priority END,
@@ -1429,7 +1434,11 @@ SELECT
     (SELECT count(*) FROM support.support_request_filings f WHERE f.request_id = r.id) AS filing_count,
     (SELECT count(DISTINCT COALESCE(fi.merged_into, f.reporter_identity_id))
        FROM support.support_request_filings f JOIN support.support_identities fi ON fi.id = f.reporter_identity_id
-      WHERE f.request_id = r.id) AS reporter_count
+      WHERE f.request_id = r.id) AS reporter_count,
+    -- When the outcome note was last written (a status or fields event that set it): a reporter who arrived later reads
+    -- it only from then (RequestAudience).
+    (SELECT max(e.created_at) FROM support.support_request_events e
+      WHERE e.request_id = r.id AND e.kind IN ('status', 'fields') AND (e.detail -> 'after') ? 'resolutionNote') AS resolution_set_at
 FROM support.support_requests r
 LEFT JOIN support.support_request_kinds k ON k.tenant_id = r.tenant_id AND k.kind = r.kind
 LEFT JOIN support.support_request_kind_defaults d ON d.kind = r.kind

@@ -56,6 +56,9 @@ public sealed record SupportRequestRecord
     public required DateTimeOffset UpdatedAt { get; init; }
     public required int FilingCount { get; init; }
     public required int ReporterCount { get; init; }
+
+    /// <summary>When the reporter-facing outcome note was last written, if ever by an event.</summary>
+    public DateTimeOffset? ResolutionSetAt { get; init; }
 }
 
 /// <summary>One filing: its reporter (as they are now) and their words (<c>support.vw_support_request_filings</c>).</summary>
@@ -427,7 +430,7 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
 
     private const string RequestColumns =
         "request_id, number, kind, kind_label, kind_form, title, status, priority, area, assignee_identity_id, assignee_display_name, " +
-        "duplicate_of_number, resolution_note, shipped_ref, status_changed_at, created_at, updated_at, filing_count, reporter_count";
+        "duplicate_of_number, resolution_note, shipped_ref, status_changed_at, created_at, updated_at, filing_count, reporter_count, resolution_set_at";
 
     private const string FilingColumns =
         "filing_id, request_id, number, origin_number, reporter_identity_id, reporter_display_name, reporter_erased, source, title, summary, " +
@@ -442,6 +445,7 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
         AssigneeDisplayName = r.assignee_display_name, DuplicateOfNumber = r.duplicate_of_number, ResolutionNote = r.resolution_note,
         ShippedRef = r.shipped_ref, StatusChangedAt = SupportDb.Utc(r.status_changed_at), CreatedAt = SupportDb.Utc(r.created_at),
         UpdatedAt = SupportDb.Utc(r.updated_at), FilingCount = (int)r.filing_count, ReporterCount = (int)r.reporter_count,
+        ResolutionSetAt = SupportDb.Utc(r.resolution_set_at),
     };
 
     private static RequestFilingRecord ToFiling(FilingRow r) => new()
@@ -496,6 +500,7 @@ public sealed class SupportRequestStore(NpgsqlDataSource dataSource)
         public DateTime updated_at { get; init; }
         public long filing_count { get; init; }
         public long reporter_count { get; init; }
+        public DateTime? resolution_set_at { get; init; }
     }
 
     private sealed class FilingRow
