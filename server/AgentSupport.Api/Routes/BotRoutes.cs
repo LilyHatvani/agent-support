@@ -151,6 +151,9 @@ public static class BotRoutes
                 DeliveryKinds.ChannelMessage => new ClaimedDelivery(d.DeliveryId, d.Kind, channelId, d.ClaimedUntil, SupportDeliveryNonce.For(d.DeliveryId),
                     ChannelMessage: JsonSerializer.Deserialize<RelayChannelMessage>(d.PayloadJson, SupportJson.Options)
                                     ?? throw new JsonException("A relay payload read as null.")),
+                DeliveryKinds.MessageRetract => new ClaimedDelivery(d.DeliveryId, d.Kind, channelId, d.ClaimedUntil, SupportDeliveryNonce.For(d.DeliveryId),
+                    MessageRetract: JsonSerializer.Deserialize<RelayMessageRetract>(d.PayloadJson, SupportJson.Options)
+                                    ?? throw new JsonException("A retract payload read as null.")),
                 _ => new ClaimedDelivery(d.DeliveryId, d.Kind, channelId, d.ClaimedUntil, SupportDeliveryNonce.For(d.DeliveryId),
                     ChannelClose: close),
             };

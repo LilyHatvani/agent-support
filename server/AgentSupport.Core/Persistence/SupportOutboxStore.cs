@@ -18,6 +18,7 @@ public static class DeliveryKinds
 {
     public const string ChannelMessage = "channel_message";
     public const string ChannelClose = "channel_close";
+    public const string MessageRetract = "message_retract";
     public const string UserEvent = "user_event";
     public const string StaffEvent = "staff_event";
     public const string Notification = "notification";

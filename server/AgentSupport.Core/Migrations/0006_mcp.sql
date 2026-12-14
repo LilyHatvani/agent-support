@@ -987,6 +987,7 @@ DECLARE
     v_msg    UUID;
     v_ask    RECORD;
     v_fail   TEXT;
+    v_status TEXT;
 BEGIN
     SELECT * INTO v_h FROM support_agent_replies h WHERE h.id = p_reply_id AND h.tenant_id = v_t.id FOR UPDATE;
     IF NOT FOUND THEN
@@ -1013,13 +1014,19 @@ BEGIN
                     p_author_role => 'staff', p_visibility => 'public', p_content => v_h.content, p_origin => 'web',
                     p_client_message_id => 'agent:' || v_h.id::text, p_staff_masked => v_h.staff_masked,
                     p_is_assistant => TRUE, p_via_caller => 'agent') m;
-                IF v_h.set_status IS NOT NULL THEN
-                    BEGIN
+                -- As a staff reply moves it: open goes in progress; the status the agent set with it (waiting: it asked
+                -- something; resolved) after that. A status the ticket can't take now is left as it is: the reply went.
+                SELECT k.status INTO v_status FROM support_tickets k WHERE k.id = v_h.ticket_id;
+                BEGIN
+                    IF v_status = 'open' AND COALESCE(v_h.set_status, 'waiting') = 'waiting' THEN
+                        PERFORM fn_support_set_status(v_t.id, v_number, v_c.identity_id, 'staff', 'in_progress', 'agent');
+                    END IF;
+                    IF v_h.set_status IS NOT NULL THEN
                         PERFORM fn_support_set_status(v_t.id, v_number, v_c.identity_id, 'staff', v_h.set_status, 'agent');
-                    EXCEPTION WHEN SQLSTATE 'SU409' OR SQLSTATE 'SU422' THEN
-                        NULL; -- the reply went; a status the ticket can't take now is left as it is
-                    END;
-                END IF;
+                    END IF;
+                EXCEPTION WHEN SQLSTATE 'SU409' OR SQLSTATE 'SU422' THEN
+                    NULL;
+                END;
             ELSE
                 SELECT * INTO v_ask FROM fn_support_ask_request_reporter(
                     p_tenant_id => v_t.id, p_number => (SELECT r.number FROM support_requests r WHERE r.id = v_h.request_id),

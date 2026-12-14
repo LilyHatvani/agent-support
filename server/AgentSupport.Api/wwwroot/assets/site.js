@@ -43,6 +43,22 @@
       });
     });
 
+    // An agent's held reply: the time left before it goes, counted down here; the server decides when it goes (the hold
+    // is a stored instant), so at zero the page reloads to show what happened.
+    document.querySelectorAll("[data-countdown]").forEach(function (el) {
+      var until = Date.parse(el.getAttribute("data-countdown"));
+      if (isNaN(until)) return;
+      function tick() {
+        var left = Math.round((until - Date.now()) / 1000);
+        if (left > 0) { el.textContent = "in " + left + " s"; return; }
+        el.textContent = "now";
+        clearInterval(timer);
+        setTimeout(function () { location.reload(); }, 2500);
+      }
+      var timer = setInterval(tick, 1000);
+      tick();
+    });
+
     // Closing the section menu after a pick, so the section it jumped to is in view.
     document.querySelectorAll(".section-menu a").forEach(function (a) {
       a.addEventListener("click", function () {
@@ -120,6 +136,7 @@
         var changedOnly = form.hasAttribute("data-changed-only");
         Array.prototype.forEach.call(form.elements, function (el) {
           if (!el.name || el.type === "file" || el.type === "submit" || el.disabled) return;
+          if (el.type === "checkbox" && el.hasAttribute("data-list")) { if (!Array.isArray(body[el.name])) body[el.name] = []; if (el.checked) body[el.name].push(el.value); return; }
           if (el.type === "checkbox") { if (el.checked) body[el.name] = el.value === "true" ? true : el.value; return; }
           if (changedOnly) {
             var unchanged = el.tagName === "SELECT"

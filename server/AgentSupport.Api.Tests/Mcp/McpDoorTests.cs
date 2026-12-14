@@ -16,7 +16,7 @@ namespace AgentSupport.Api.Tests.Mcp;
 /// its AI label, and a person retracts it.
 /// </summary>
 [Trait("Category", "RequiresPostgres")]
-public sealed class McpDoorTests : IClassFixture<SupportDatabaseFixture>, IAsyncLifetime
+public sealed partial class McpDoorTests : IClassFixture<SupportDatabaseFixture>, IAsyncLifetime
 {
     private readonly SupportDatabaseFixture _db;
     private readonly StandaloneHost _host;

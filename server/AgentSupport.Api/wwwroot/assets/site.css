@@ -263,3 +263,12 @@ textarea { resize: vertical; }
   .bug-fields { grid-template-columns: minmax(0, 1fr); }
 }
 .button.primary .meta { color: inherit; opacity: 0.85; }
+
+/* The MCP door: held replies, approvals, the agents' activity, the AI notice. */
+.held-reply blockquote, .approval blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--border); background: var(--surface-2); white-space: pre-wrap; }
+.approval blockquote.since { border-left-color: var(--warn); }
+.approval { margin-bottom: 12px; }
+.agent-activity li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.agent-connection { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.retract summary { cursor: pointer; color: var(--danger); }
+.ai-notice { border-color: var(--accent); }

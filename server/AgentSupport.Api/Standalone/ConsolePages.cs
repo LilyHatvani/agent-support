@@ -48,6 +48,7 @@ internal static class ConsolePages
             PersonSettler s, ISupportTicketStore t, AttachmentPipeline a) => FileAsync(h, key, number, attachmentId, SupportAudience.Staff, s, t, a));
         app.MapGet("/c/{key}/settings", Settings);
         app.MapRequestPages();
+        AgentSupport.Api.Mcp.AgentPages.MapAgentPages(app);
     }
 
     // ===== Sign-in and setup =====
@@ -193,6 +194,7 @@ internal static class ConsolePages
         return await DeskPageAsync(http, c, person, communities, capabilities, "New ticket", $"""
             <p><a href="/c/{H(key)}/tickets">← My tickets</a></p>
             <div class="page-head"><h1>New ticket</h1></div>
+            {await AgentSupport.Api.Mcp.AgentPages.IntakeNoticeAsync(http, person.Tenant.Id)}
             {form}
             """, bucket);
     }
@@ -230,7 +232,7 @@ internal static class ConsolePages
               <h1><span class="num">#{t.Number}</span> {H(t.Subject)}</h1>
               <p class="meta">{H(t.Category?.Name ?? "")} {Desk.StatusBadge(t.Status, t.ReopenRequest is { State: "pending" })}</p>
             </div>
-            <div class="ticket-main narrow">{thread}{action}</div>
+            <div class="ticket-main narrow">{thread}{action}{await AgentSupport.Api.Mcp.AgentPages.RequesterPartAsync(http, key, person.Tenant.Id, number, t.Status == "closed", page.Messages.Any(m => m.IsAssistant))}</div>
             """, bucket);
     }
 
@@ -298,6 +300,7 @@ internal static class ConsolePages
             </div>
             <div class="ticket">
               <div class="ticket-main">
+                {await AgentSupport.Api.Mcp.AgentPages.StaffTicketPartAsync(http, key, person.Tenant.Id, number, canAct)}
                 {reopen}
                 {thread}
                 <form class="card compose" method="post" data-api="POST /api/helpdesk/tenants/{H(key)}/staff/tickets/{number}/messages" data-client-id="clientMessageId" data-after="reload">
@@ -327,6 +330,7 @@ internal static class ConsolePages
                   {Desk.Select("assignee", "Assignee", assignees, t.Assignee?.IdentityId ?? "")}
                   <div class="row end">{Desk.Refusal}<button class="button" type="submit"{why}>Assign</button></div>
                 </form>
+                {await AgentSupport.Api.Mcp.AgentPages.TagsCardAsync(http, key, person.Tenant.Id, number, canAct)}
                 <div class="card">
                   <h2>{H(t.Requester.DisplayName)}'s other tickets</h2>
                   {otherList}
@@ -418,6 +422,7 @@ internal static class ConsolePages
                 </form>
               </div>
               {staffPart}
+              {await AgentSupport.Api.Mcp.AgentPages.SettingsCardAsync(http, key, person.Tenant.Id, manage)}
             </div>
             """);
     }
@@ -479,6 +484,7 @@ internal static class ConsolePages
         var nav = new List<DeskLink>();
         if (staff) nav.Add(new($"/c/{key}/inbox", "Inbox"));
         if (staff) nav.Add(new($"/c/{key}/triage", "Requests"));
+        if (staff) nav.Add(new($"/c/{key}/approvals", "Approvals"));
         if (staff || caps.Grants(CommunityCapabilities.Manage)) nav.Add(new($"/c/{key}/settings", "Settings"));
         nav.Add(new($"/c/{key}/tickets", "My tickets"));
         nav.Add(new($"/c/{key}/tickets/new", "New ticket"));
