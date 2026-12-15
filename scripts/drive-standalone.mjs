@@ -3,7 +3,9 @@
 // the setup token, makes a community and a category; a member signs in, opens a ticket with a file; staff see it in the
 // inbox, read the file and reply; the member sees the reply. Then a request: the member files a bug with a file, staff
 // triage it and ask the reporter, who answers in the ticket; a second member's duplicate is merged into it (both follow
-// it, each reading their own words) and it ships. Exits non-zero on the first step that doesn't hold.
+// it, each reading their own words) and it ships. Then the MCP door: the owner connects claude.ai (its OAuth flow, played
+// here), the agent at Propose sends a reply, which waits for a person's approval, then the send hold, then reaches the
+// member labelled AI; a person retracts it, and revokes the connection. Exits non-zero on the first step that doesn't hold.
 //
 // It plays the browser (a cookie jar, the CSRF header the console sends) and, in the same process, two test doubles the
 // instance is pointed at by configuration only: Discord's OAuth endpoints (token and user) and an S3-compatible bucket
@@ -326,6 +328,108 @@ async function drive() {
   }
   r = await member.get(`${api}/me/requests/${bug}/files/${(await member.get(`${api}/me/requests/${bug}`)).body.filings[0].files[0].id}/download`);
   check("the reporter's file is still theirs to download", r.status === 200 && r.body?.url, r.status);
+
+  await driveMcp({ owner, member, key, category, api });
+}
+
+// ---------- the MCP door (AS5) ----------
+
+/** One JSON-RPC call to /mcp with the agent's bearer, stateless; the result's JSON (or the tool's refusal). */
+async function mcp(bearer, method, params) {
+  const response = await fetch(BASE + "/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: params ?? {} }),
+  });
+  const text = await response.text();
+  if (!response.ok) return { status: response.status, challenge: response.headers.get("www-authenticate") ?? "" };
+  const json = JSON.parse(text.trim().startsWith("{") ? text : text.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join(""));
+  if (method !== "tools/call") return { status: 200, result: json.result };
+  return { status: 200, ok: json.result.isError !== true, body: JSON.parse(json.result.content[0].text) };
+}
+
+/** An attribute value as the page wrote it, back to its text. */
+function decodeHtml(text) {
+  return text.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#([0-9]+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+async function driveMcp({ owner, member, key, category, api }) {
+  const b64url = (buf) => buf.toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+  let r = await owner.request("PUT", `/api/communities/${key}/agent-settings`, { json: { holdSeconds: 3 } });
+  check("the owner sets the community's send hold to 3 seconds", r.status === 204, r.status);
+
+  // claude.ai's connector: PKCE, the owner's consent in their signed-in browser, the code for tokens.
+  const verifier = b64url(Buffer.from(randomUUID() + randomUUID()));
+  const challenge = b64url(createHash("sha256").update(verifier).digest());
+  const callback = "https://claude.ai/api/mcp/auth_callback";
+  const authorize = `/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: "claude-ai", redirect_uri: callback, scope: "support",
+    state: "drive", code_challenge: challenge, code_challenge_method: "S256", resource: `${BASE}/mcp` })}`;
+  r = await owner.request("GET", authorize, { headers: { accept: "text/html" } });
+  check("connecting claude.ai shows the owner the consent page with their community, at Propose",
+    r.status === 200 && r.text.includes(`value="${key}"`) && r.text.includes("Propose"), r.status);
+  const fields = new URLSearchParams();
+  for (const m of r.text.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g))
+    fields.append(decodeHtml(m[1]), decodeHtml(m[2]));
+  fields.append("community", key); fields.append("label", "Drive's Claude"); fields.append("consent", "allow");
+  r = await owner.request("POST", "/oauth/authorize", { raw: fields.toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+  check("the owner allows it: claude.ai gets a code", r.status === 302 && r.location?.startsWith(callback), r.location ?? r.status);
+  const code = new URL(r.location).searchParams.get("code");
+  r = await owner.request("POST", "/oauth/token", { raw: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: callback, client_id: "claude-ai",
+    code_verifier: verifier, resource: `${BASE}/mcp` }).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
+  check("the code is exchanged for an access token", r.status === 200 && r.body?.access_token, r.status);
+  const bearer = r.body.access_token;
+
+  let m = await mcp(bearer, "tools/call", { name: "get_desk", arguments: {} });
+  check("the agent reads its desk: this community, at Propose", m.ok && m.body.community.key === key && m.body.you.level === "propose", m.body?.you);
+  r = await member.request("GET", `/c/${key}/tickets/new`);
+  check("the new-ticket page tells the member an AI may read their ticket", r.text.includes("may read your ticket"));
+  r = await member.post(`${api}/me/tickets`, { categoryId: category, subject: "Where is my invoice?", content: "I can't find last month's invoice.", clientRequestId: randomUUID() });
+  check("the member opens a ticket", r.status === 201, r.status);
+  const ticket = r.body.number;
+
+  m = await mcp(bearer, "tools/call", { name: "read_ticket", arguments: { ticket } });
+  check("the agent reads the ticket as staff do", m.ok && m.body.messages[0].text === "I can't find last month's invoice.", m.body?.last_seq);
+  const seq = m.body.last_seq;
+  m = await mcp(bearer, "tools/call", { name: "send_reply", arguments: { ticket, content: "Invoices are under Account, then Billing.", read_seq: seq } });
+  check("at Propose its reply becomes an approval request pinned to the ticket's last message",
+    m.ok && m.body.waiting_for_person === true && m.body.pinned_seq === seq, m.body);
+  const request = m.body.request;
+
+  r = await owner.get(`/c/${key}/approvals`);
+  check("the approval waits on the console's Approvals page with the exact reply", r.status === 200 && r.text.includes("Invoices are under Account, then Billing."));
+  r = await owner.post(`${api}/staff/agent/approvals/${request}/approve`, { seenSeq: seq });
+  check("a person approves it in one click", r.status === 200 && r.body?.state === "approved", r.body);
+  r = await owner.get(`/c/${key}/inbox/${ticket}`);
+  check("the ticket shows the reply on hold with its countdown and Stop", r.text.includes("data-countdown") && r.text.includes(">Stop<"));
+  r = await member.get(`${api}/me/tickets/${ticket}/messages`);
+  check("during the hold the member doesn't see it", !JSON.stringify(r.body).includes("Invoices are under"), r.body?.messages?.length);
+
+  let delivered;
+  for (let i = 0; i < 20 && !delivered; i++) {
+    await new Promise((s) => setTimeout(s, 500));
+    r = await member.get(`${api}/me/tickets/${ticket}/messages`);
+    delivered = r.body?.messages?.find((x) => x.content === "Invoices are under Account, then Billing.");
+  }
+  check("after the hold it is delivered, labelled AI, signed by the agent", delivered?.isAssistant === true && delivered.author?.displayName === "claude.ai", delivered);
+  r = await member.get(`/c/${key}/tickets/${ticket}`);
+  check("the member's page shows the AI label and offers a person", r.text.includes(">AI<") && r.text.includes("Talk to a person"));
+
+  r = await owner.post(`${api}/staff/tickets/${ticket}/messages/${delivered.id}/retract`, { confirm: false });
+  check("retracting first says it may already have been read", r.status === 409 && r.body?.message?.includes("may already have read it"), r.body?.code);
+  r = await owner.post(`${api}/staff/tickets/${ticket}/messages/${delivered.id}/retract`, { confirm: true });
+  check("a person retracts it", r.status === 200 && r.body?.retracted === true, r.body);
+  r = await member.get(`${api}/me/tickets/${ticket}/messages`);
+  check("the member now sees \"A reply was retracted.\"", r.body?.messages?.some((x) => x.id === delivered.id && x.content === "A reply was retracted."), r.body?.messages?.length);
+
+  const connection = (await owner.get(`/c/${key}/settings`)).text.match(/data-api="DELETE \/api\/communities\/[^/]+\/agents\/([0-9a-f-]{36})"/)?.[1];
+  check("Settings lists the connection with Revoke", Boolean(connection), connection);
+  r = await owner.request("DELETE", `/api/communities/${key}/agents/${connection}`);
+  check("the owner revokes it", r.status === 204, r.status);
+  m = await mcp(bearer, "tools/call", { name: "get_desk", arguments: {} });
+  check("its next call fails: connection revoked", m.status === 401 && m.challenge.includes("connection revoked"), m.challenge);
+  r = await owner.post(`${api}/staff/tickets/${ticket}/messages`, { content: "A person here, following up.", visibility: "public", clientMessageId: randomUUID() });
+  check("people carry on without it", r.status === 201 || r.status === 200, r.status);
 }
 
 doubles.listen(PORT, "0.0.0.0", async () => {

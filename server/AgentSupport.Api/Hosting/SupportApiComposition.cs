@@ -52,6 +52,8 @@ public static class SupportApiComposition
         services.TryAddSingleton(sp => new SupportCommunityStore(sp.GetRequiredService<NpgsqlDataSource>()));
         // Requests: bug reports, feature requests, feedback (0005_requests.sql).
         services.TryAddSingleton(sp => new AgentSupport.Core.Requests.SupportRequestStore(sp.GetRequiredService<NpgsqlDataSource>()));
+        // The MCP door: connections, approvals, held replies, the agent action log (0006_mcp.sql).
+        services.TryAddSingleton(sp => new AgentSupport.Core.Agents.SupportAgentStore(sp.GetRequiredService<NpgsqlDataSource>()));
         services.TryAddSingleton<StandaloneSettings>();
         services.TryAddSingleton<SupportSessions>();
 

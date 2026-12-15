@@ -2,6 +2,7 @@ using System.Reflection;
 using AgentSupport.About;
 using AgentSupport.Api.Auth;
 using AgentSupport.Api.Hosting;
+using AgentSupport.Api.Mcp;
 using AgentSupport.Api.Standalone;
 using AgentSupport.Core;
 using AgentSupport.Core.Logging;
@@ -43,6 +44,8 @@ builder.Services.AddSingleton<ILoggerFactory>(
 builder.Services.AddDemo(builder.Configuration);
 builder.Services.AddSupportApi();
 builder.Services.AddStandaloneSignIn(builder.Configuration);
+// The MCP door: agents over OAuth (AgentKit.McpOAuth), at the level the community set (docs/ROADMAP.md AS5).
+builder.Services.AddMcpDoor(builder.Configuration);
 
 var app = builder.Build();
 
@@ -63,6 +66,7 @@ startup.Log(LogLevel.Info,
 
 // The demo's guard comes first, so it covers every route, mapped or not (docs/specs/demo.md).
 app.UseDemoGuard();
+app.UseMcpDoor();
 app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = ctx => ctx.Context.Response.Headers.XContentTypeOptions = "nosniff",
@@ -74,6 +78,8 @@ app.UseSupportApi();
 app.MapStandaloneSignIn();
 app.MapCommunityRoutes();
 app.MapConsolePages();
+app.MapAgentRoutes();
+app.MapMcpDoor();
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
 app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));

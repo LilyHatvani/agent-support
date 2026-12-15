@@ -54,3 +54,12 @@ This is the one place the series' "everything stays undoable" isn't true, and th
 - **No hold, retract only.** Simpler, and it moves every catch to after the requester has seen the reply.
 - **A long default hold** (minutes). It makes Reply feel like Propose with extra steps, and a timer can't stand in for
   a person; Propose is the level for a person on every reply.
+
+## As built (2026-12-14, AS5)
+
+Both parts of the proposed default: a 60-second hold set per community (0 to 600) and the categories where Reply and
+Full send on their own (every one by default). The not-before instant is stored on the held reply itself rather than on
+each delivery: the message is written only when the hold ends, so no transport can claim it and no page or export can
+show it early, with no reader having to know about holds. Stop and the release lock that one row, so a Stop at the last
+second has exactly one outcome. [specs/mcp.md](../specs/mcp.md) has the rest.
+

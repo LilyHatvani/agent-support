@@ -235,39 +235,60 @@ duplicate merged in, shipped) and through the console in headless Chrome.
 ## AS5 — the MCP door
 
 Levels, approval requests, the send hold, retract, labels ([0001](decisions/0001-agent-levels.md),
-[0006](decisions/0006-send-hold.md)).
+[0006](decisions/0006-send-hold.md)). **Built 2026-12-14** (SA4; migration `0006_mcp.sql`, `AgentSupport.Core.Agents`,
+`AgentSupport.Api/Mcp`; the spec [specs/mcp.md](specs/mcp.md), the owner's guide [guides/connect-an-ai.md](guides/connect-an-ai.md),
+the clients' skill [skills/agent-support](../skills/agent-support/SKILL.md)). Tested by `McpDoorTests` (each tool at each
+level, the edges below) and driven end to end by `scripts/drive-standalone.mjs` (claude.ai's OAuth flow played in the
+script: consent, a Propose reply, its approval, the hold, delivery with the AI label, retract, revoke) and in headless
+Chrome through the console.
 
 **User use cases:**
 - [ ] As an instance owner, I connect claude.ai as a custom connector from Settings → AI connections at Propose
-      (4 / 4), and Claude drafts a reply that staff send in one click (2 / 2).
-- [ ] As staff, I stop an agent's held reply from the ticket's banner in one click, and it is never delivered.
+      (4 / 4), and Claude drafts a reply that staff send in one click (2 / 2). *Done but a live claude.ai:* Settings shows
+      the address and the steps; the consent page and its one Allow, the approval and its one click are driven (the drive,
+      the browser pass) with claude.ai's OAuth flow played by the script; a real claude.ai connector is the SA5 pass.
+- [x] As staff, I stop an agent's held reply from the ticket's banner in one click, and it is never delivered (the
+      banner's countdown and Stop; `Stop_during_the_hold_…`, the browser pass).
 - [ ] As staff, I retract a delivered agent reply; the Discord message is gone, the portal shows "A reply was
-      retracted", and the dialog told me the requester may have read it.
+      retracted", and the dialog told me the requester may have read it. *Done but the bot's half:* the dialog, the
+      tombstone on every surface and the `message_retract` delivery naming the Discord message are built and tested; the
+      Ticket Bot (AS4, built beside this) deletes it once it handles that delivery kind.
 
 **Behaviour:**
-- [ ] A new connection starts at Propose; the level is read on every call; lowering it takes effect on the next call.
-- [ ] A call above the level returns an approval request pinned to the change and the ticket's last message; a
-      requester message after that point stops it applying silently and is shown to the approver.
-- [ ] An agent's reply waits for the community's hold before any transport can claim it; Stop removes it for every
-      transport.
+- [x] A new connection starts at Propose; the level is read on every call; lowering it takes effect on the next call
+      (`Full_needs_its_plain_words_confirmation_and_a_lowered_level_…`).
+- [x] A call above the level returns an approval request pinned to the change and the ticket's last message; a
+      requester message after that point stops it applying silently and is shown to the approver
+      (`A_requester_message_after_the_pin_…`; the Approvals page shows it).
+- [x] An agent's reply waits for the community's hold before any transport can claim it; Stop removes it for every
+      transport (the message is written only at release: no transport, page or export sees a held or stopped reply).
 - [ ] Every agent-sent message carries the AI label in the portal, in Discord and in exports, in every identity mode.
-- [ ] With an agent connection active, the requester's intake shows the AI notice before submission.
+      *Done but exports:* the portal and console show "AI", the relay's payload carries it (the bot labels it), "Support
+      Team" + "AI" with staff hidden; the transcript export is the bot's (AS4) to label.
+- [x] With an agent connection active, the requester's intake shows the AI notice before submission (the console's
+      new-ticket page; the bot's panel is AS4's).
 
 **Invariants:**
 - [ ] An agent never receives a hidden identity mapping; it can't reveal, erase, hold, export or delete, or change any
-      connection's level, at any level (a test calls each tool at each level).
-- [ ] An agent's reply can't attach an internal note or a note's file; with Read internal notes off, no note text is
-      in any tool result.
-- [ ] Revoking every agent connection leaves every human ticket workflow working.
-- [ ] A connection of one community can't read, draft on or approve anything in another ("not found").
-- [ ] MCP OAuth and sign-in are the agent-kit packages, not copies.
+      connection's level, at any level. *Done but hidden modes:* no tool does any of it (a test enumerates the tools
+      against the policy table and the person-only words; another calls each change at each level), and an agent gets
+      no requester id or subject; but the engine writes no hidden identity mode yet, so the agent's view shows names as
+      staff see them. When a hidden mode becomes writable, the agent's projection (`AgentDesk`) masks by it.
+- [x] An agent's reply can't attach an internal note or a note's file (a reply takes text only); with Read internal
+      notes off, no note text is in any tool result (`With_Read_internal_notes_off_…`).
+- [x] Revoking every agent connection leaves every human ticket workflow working (`Revoking_fails_the_next_call_…`).
+- [x] A connection of one community can't read, draft on or approve anything in another ("not found";
+      `A_connection_of_one_community_…`).
+- [x] MCP OAuth and sign-in are the agent-kit packages, not copies (AgentKit.McpOAuth 0.1.23, AgentKit.ProviderSignIn).
 
 **Edges:**
-- [ ] Stop pressed as the hold ends: exactly one outcome, shown to both sides.
+- [x] Stop pressed as the hold ends: exactly one outcome, shown to both sides (Stop and the release lock the same row;
+      after the release Stop answers "it went out").
 - [ ] Retract when the Discord message is gone or the bot lost access: the portal tombstone applies; the console says
-      the Discord side couldn't be changed, and why.
-- [ ] An approval request whose ticket closed or moved says so and doesn't apply.
-- [ ] A revoked connection's next call fails with "connection revoked", mid-session.
+      the Discord side couldn't be changed, and why. *Done but the bot:* the console reads the delivery's failure
+      ("the ticket's channel is gone", tested); the bot reports it once it handles `message_retract`.
+- [x] An approval request whose ticket closed or moved says so and doesn't apply (`An_approval_whose_ticket_closed_…`).
+- [x] A revoked connection's next call fails with "connection revoked", mid-session.
 
 ## AS6 — hosted for other servers
 

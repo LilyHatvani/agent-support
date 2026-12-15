@@ -60,6 +60,8 @@ public static class Audience
         TicketEventKind.ReopenRequested,
         TicketEventKind.ReopenDeclined,
         TicketEventKind.Redacted,
+        TicketEventKind.MessageRetracted,
+        TicketEventKind.PersonRequested,
     ];
 
     /// <summary>Whether <paramref name="viewer"/> may see this ticket at all (requester: their own; staff: any in the tenant).</summary>
@@ -124,8 +126,8 @@ public static class Audience
             AuthorRole = message.AuthorRole.ToWire(),
             AuthorName = RequesterFacingName(message, names),
             IsAssistant = message.IsAssistant,
-            Content = message.Content,
-            AttachmentIds = attachments.Where(a => a.MessageId == message.Id && a.TicketId == ticket.Id).Select(a => a.Id).ToArray(),
+            Content = message.RetractedAt is null ? message.Content : Agents.AgentLevels.Tombstone(isPublic: true),
+            AttachmentIds = message.RetractedAt is not null ? [] : attachments.Where(a => a.MessageId == message.Id && a.TicketId == ticket.Id).Select(a => a.Id).ToArray(),
         };
     }
 
@@ -250,10 +252,11 @@ public static class Audience
                 Seq = m.Seq,
                 Author = RequesterAuthor(m, transcript.Names, viewer),
                 IsAssistant = m.IsAssistant,
-                Content = m.Content,
+                Content = m.RetractedAt is null ? m.Content : Agents.AgentLevels.Tombstone(isPublic: true),
                 Origin = m.Origin,
                 CreatedAt = m.CreatedAt,
-                Attachments = AttachmentsOf(m, transcript),
+                Attachments = m.RetractedAt is null ? AttachmentsOf(m, transcript) : [],
+                RetractedAt = m.RetractedAt,
             })
             .ToArray();
     }
@@ -322,12 +325,13 @@ public static class Audience
                 StaffMasked = m.StaffMasked,
                 Visibility = m.Visibility.ToWire(),
                 IsAssistant = m.IsAssistant,
-                Content = m.Content,
+                Content = m.RetractedAt is null ? m.Content : Agents.AgentLevels.Tombstone(m.Visibility == MessageVisibility.Public),
                 Origin = m.Origin,
                 DiscordMessageId = m.DiscordMessageId,
                 CreatedAt = m.CreatedAt,
                 RedactedAt = m.RedactedAt,
-                Attachments = AttachmentsOf(m, transcript),
+                Attachments = m.RetractedAt is null ? AttachmentsOf(m, transcript) : [],
+                RetractedAt = m.RetractedAt,
             })
             .ToArray();
     }

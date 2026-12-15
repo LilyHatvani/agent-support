@@ -78,6 +78,9 @@ public sealed record SupportMessageRecord
     public bool IsAssistant { get; init; }
     public required string Content { get; init; }
 
+    /// <summary>A person retracted it (an agent's message, 0006_mcp.sql): every reader sees a tombstone instead.</summary>
+    public DateTimeOffset? RetractedAt { get; init; }
+
     /// <summary><c>web|discord</c>.</summary>
     public required string Origin { get; init; }
 

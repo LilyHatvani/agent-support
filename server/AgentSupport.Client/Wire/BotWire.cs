@@ -82,7 +82,26 @@ public sealed record ClaimedDelivery(
     DateTimeOffset ClaimedUntil,
     string Nonce,
     RelayChannelMessage? ChannelMessage = null,
-    RelayChannelClose? ChannelClose = null);
+    RelayChannelClose? ChannelClose = null,
+    RelayMessageRetract? MessageRetract = null);
+
+/// <summary>
+/// <c>message_retract</c>: a person retracted an agent's reply the relay had posted (decision 0006). The bot deletes its
+/// own message <see cref="DiscordMessageId"/> in <see cref="ClaimedDelivery.ChannelId"/> and reports it delivered; a
+/// message Discord answers 404 for is already gone (delivered too). It can't delete it (no access): failed, with the
+/// reason, which the console shows beside the tombstone.
+/// </summary>
+public sealed record RelayMessageRetract
+{
+    [JsonPropertyName("ticketNumber")]
+    public required long TicketNumber { get; init; }
+
+    [JsonPropertyName("messageSeq")]
+    public required long MessageSeq { get; init; }
+
+    [JsonPropertyName("discordMessageId")]
+    public required string DiscordMessageId { get; init; }
+}
 
 public sealed record DeliveryClaimResponse(IReadOnlyList<ClaimedDelivery> Deliveries);
 

@@ -34,6 +34,9 @@ public sealed record RequesterMessageView
     public required string Origin { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required IReadOnlyList<AttachmentView> Attachments { get; init; }
+
+    /// <summary>Retracted by a person: <see cref="Content"/> is the tombstone and no file is listed.</summary>
+    public DateTimeOffset? RetractedAt { get; init; }
 }
 
 /// <summary>A timeline entry the requester sees: the requester subset of kinds, no actor.</summary>
@@ -107,6 +110,9 @@ public sealed record StaffMessageView
     public required DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? RedactedAt { get; init; }
     public required IReadOnlyList<AttachmentView> Attachments { get; init; }
+
+    /// <summary>Retracted by a person: <see cref="Content"/> is the tombstone and no file is listed.</summary>
+    public DateTimeOffset? RetractedAt { get; init; }
 }
 
 public sealed record StaffEventView

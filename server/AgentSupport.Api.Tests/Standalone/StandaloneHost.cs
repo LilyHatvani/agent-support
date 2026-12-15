@@ -66,9 +66,16 @@ public sealed class StandaloneHost(SupportDatabaseFixture database, bool withBuc
         builder.UseSetting("Support:Auth:Discord:UserEndpoint", ProviderBase + "/api/users/@me");
         builder.ConfigureAppConfiguration(c => c.Add(new SetupTokenSource(this)));
 
+        // The MCP door's OAuth tables, as the boot migration makes them (the scratch database is migrated by the fixture).
+        McpSchema.EnsureOnce(database.DatabaseConnectionString);
+
         builder.ConfigureTestServices(services =>
         {
+            // The workers run one pass when a test says so; the OAuth client seeder stays (it writes claude.ai's and
+            // Claude Code's clients at start, as in production).
+            var seeder = services.Where(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType?.Name == "McpOAuthSeeder").ToList();
             services.RemoveAll<IHostedService>();
+            foreach (var keep in seeder) services.Add(keep);
             services.AddSingleton(database.Runtime);
             services.AddSingleton<ILoggerFactory>(Logs);
             services.AddSingleton<ITenantAdapter>(Adapter);
@@ -181,4 +188,17 @@ public sealed class FakeDiscord : HttpMessageHandler
 
     private static HttpResponseMessage Json(HttpStatusCode status, object body) =>
         new(status) { Content = JsonContent.Create(body) };
+}
+
+/// <summary>The MCP door's OAuth schema in a scratch database, made once per database.</summary>
+internal static class McpSchema
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Done = new();
+
+    public static void EnsureOnce(string ownerConnectionString)
+    {
+        if (Done.ContainsKey(ownerConnectionString)) return;
+        AgentSupport.Api.Mcp.McpDoor.EnsureSchemaAsync(ownerConnectionString).GetAwaiter().GetResult();
+        Done[ownerConnectionString] = true;
+    }
 }

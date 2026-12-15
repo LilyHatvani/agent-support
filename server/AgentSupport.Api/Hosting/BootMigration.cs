@@ -18,6 +18,8 @@ public static class BootMigration
         try
         {
             migrated = await SupportSchema.MigrateAsync(ownerConnectionString, cancellationToken);
+            // The MCP door's OAuth tables: AgentKit.McpOAuth's own script, in their own schema (every statement IF NOT EXISTS).
+            await AgentSupport.Api.Mcp.McpDoor.EnsureSchemaAsync(ownerConnectionString, cancellationToken);
         }
         catch (MigrationFailedException ex)
         {

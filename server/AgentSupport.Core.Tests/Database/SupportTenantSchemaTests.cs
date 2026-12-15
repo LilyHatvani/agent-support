@@ -250,6 +250,9 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             // Requests (0005_requests.sql).
             "vw_support_request_kinds", "vw_support_requests", "vw_support_request_filings", "vw_support_request_files",
             "vw_support_request_events", "vw_support_request_reporter_events", "vw_support_request_links",
+            // The MCP door (0006_mcp.sql).
+            "vw_support_ticket_tags", "vw_support_agent_connections", "vw_support_agent_settings", "vw_support_agent_approvals",
+            "vw_support_agent_replies", "vw_support_agent_actions", "vw_support_person_requests",
         };
         // Every view is either in this list or one of the deliberately global reads, so a new view can't skip it. The
         // standalone core's are global: accounts, logins and sessions belong to the instance, not to a tenant, and its
@@ -343,6 +346,28 @@ public sealed class SupportTenantSchemaTests(SupportDatabaseFixture db) : IClass
             "fn_support_revert_request_event(p_tenant_id uuid, p_number bigint, p_event_id bigint, p_actor_identity_id uuid, p_via_caller text)",
             "fn_support_upsert_request_kind(p_tenant_id uuid, p_kind text, p_label text, p_description text, p_form text, p_is_active boolean, p_sort_order integer)",
             "fn_support_erase_requests(p_tenant_id uuid, p_job_id uuid)",
+            // The MCP door (0006_mcp.sql).
+            "fn_support_set_ticket_tags(p_tenant_id uuid, p_number bigint, p_actor_identity_id uuid, p_tags text[], p_via_caller text)",
+            "fn_support_request_person(p_tenant_id uuid, p_number bigint, p_requester_identity_id uuid)",
+            "fn_support_create_agent_connection(p_tenant_id uuid, p_connection_id uuid, p_account_id uuid, p_label text, p_agent_name text, p_client_id text, p_authorization_id text)",
+            "fn_support_resolve_agent_connection(p_connection_id uuid, p_authorization_id text)",
+            "fn_support_agent_connection_refusal(p_authorization_id text)",
+            "fn_support_set_agent_connection(p_tenant_id uuid, p_account_id uuid, p_connection_id uuid, p_level text, p_confirm_full boolean, p_read_notes boolean, p_set_read_notes boolean, p_label text)",
+            "fn_support_revoke_agent_connection(p_tenant_id uuid, p_account_id uuid, p_connection_id uuid)",
+            "fn_support_set_agent_settings(p_tenant_id uuid, p_account_id uuid, p_send_hold_seconds integer, p_set_categories boolean, p_category_ids uuid[])",
+            "fn_support_create_agent_approval(p_tenant_id uuid, p_connection_id uuid, p_action text, p_ticket_number bigint, p_request_number bigint, p_payload jsonb, p_needs text, p_why text, p_read_seq bigint)",
+            "fn_support_decide_agent_approval(p_tenant_id uuid, p_number bigint, p_account_id uuid, p_approve boolean, p_seen_seq bigint, p_note text)",
+            "fn_support_agent_note(p_tenant_id uuid, p_connection_id uuid, p_approval_id uuid, p_number bigint, p_content text, p_read_seq bigint)",
+            "fn_support_agent_ticket_fields(p_tenant_id uuid, p_connection_id uuid, p_approval_id uuid, p_number bigint, p_status text, p_priority text, p_set_category boolean, p_category_id uuid, p_tags text[], p_set_assignee boolean, p_assignee_identity_id uuid, p_read_seq bigint)",
+            "fn_support_hold_agent_reply(p_tenant_id uuid, p_connection_id uuid, p_approval_id uuid, p_kind text, p_ticket_number bigint, p_request_number bigint, p_content text, p_set_status text, p_read_seq bigint)",
+            "fn_support_stop_agent_reply(p_tenant_id uuid, p_reply_id uuid, p_actor_identity_id uuid, p_account_id uuid)",
+            "fn_support_release_agent_reply(p_tenant_id uuid, p_reply_id uuid)",
+            "fn_support_due_agent_replies(p_limit integer)",
+            "fn_support_mark_agent_reply_fanned_out(p_tenant_id uuid, p_reply_id uuid)",
+            "fn_support_agent_file_request(p_tenant_id uuid, p_connection_id uuid, p_approval_id uuid, p_for_ticket_number bigint, p_filing_id uuid, p_kind text, p_title text, p_summary text, p_bug jsonb)",
+            "fn_support_agent_triage_request(p_tenant_id uuid, p_connection_id uuid, p_approval_id uuid, p_number bigint, p_status text, p_note text, p_priority text, p_area text, p_set_assignee boolean, p_assignee_identity_id uuid)",
+            "fn_support_retract_message(p_tenant_id uuid, p_number bigint, p_message_id uuid, p_actor_identity_id uuid)",
+            "fn_support_reverse_agent_action(p_tenant_id uuid, p_action_id bigint, p_actor_identity_id uuid, p_account_id uuid)",
         ];
 
         var actual = (await db.RuntimeRowsAsync(
