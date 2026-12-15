@@ -139,15 +139,18 @@ public sealed class SupportJwks
             }
 
             var json = await response.Content.ReadAsStringAsync(timeout.Token);
-            // A JWKS has a "keys" array (RFC 7517). Anything else (an error page, {}) is a failed fetch that keeps the
-            // last good set — only a real, deliberately empty set ({"keys":[]}, the platform without a key) replaces it.
+            // A JWKS has a "keys" array of JWK objects (RFC 7517 §5). Anything else (an error page, {}, {"keys":[1]}) is a
+            // failed fetch that keeps the last good set; the library would skip a non-object entry, so such a set would read
+            // as empty. A real set replaces the keys even when it holds none this cache keeps ({"keys":[]}, the platform without
+            // a key, or JWKs it ignores: another type, or no kty, which RFC 7517 §5 says to ignore).
             using (var document = JsonDocument.Parse(json))
             {
                 if (document.RootElement.ValueKind != JsonValueKind.Object
                     || !document.RootElement.TryGetProperty("keys", out var keysMember)
-                    || keysMember.ValueKind != JsonValueKind.Array)
+                    || keysMember.ValueKind != JsonValueKind.Array
+                    || keysMember.EnumerateArray().Any(entry => entry.ValueKind != JsonValueKind.Object))
                 {
-                    _logger.Log(LogLevel.Warning, $"Support token JWKS at {_jwksUri} isn't a key set (no \"keys\" array); keeping the previous keys.");
+                    _logger.Log(LogLevel.Warning, $"Support token JWKS at {_jwksUri} isn't a key set (no \"keys\" array of objects); keeping the previous keys.");
                     return null;
                 }
             }
