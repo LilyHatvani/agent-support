@@ -28,6 +28,18 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
         "public_message_count, internal_message_count, attachment_count, last_public_message_at, last_public_author_identity_id, " +
         "last_public_author_role, live_application_id, live_guild_id, live_channel_id";
 
+    /// <summary>
+    /// The requester's "updated" (<see cref="SupportTicketRecord.RequesterUpdatedAt"/>), over one ticket view row <c>t</c>: opened,
+    /// closed, the last public message, the last event of the requester's audience (a status, a reopen and its answer), or the
+    /// last category move (a staff event, but the requester reads the category). Never <c>updated_at</c>, which an internal
+    /// note, a priority, an assignment, a legal hold and a channel binding move too. Read from the views as they are, so it
+    /// needs no migration and no deploy order.
+    /// </summary>
+    private const string RequesterUpdatedAt =
+        "GREATEST(t.created_at, t.closed_at, t.last_public_message_at, " +
+        "(SELECT max(e.created_at) FROM support.vw_support_ticket_events e " +
+        "WHERE e.tenant_id = t.tenant_id AND e.ticket_id = t.ticket_id AND (e.audience = 'requester' OR e.kind = 'category'))) AS requester_updated_at";
+
     private const string MessageColumns =
         "ticket_id, message_id, seq, author_identity_id, author_display_name, author_erased, author_role, visibility, staff_masked, " +
         "is_assistant, content, origin, discord_message_id, created_at, redacted_at";
@@ -110,7 +122,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
             filter += " AND created_via = @created_via";
             parameters.Add("created_via", createdVia);
         }
-        return ListAsync(tenantId, filter, parameters, status, cursor, limit, TicketSort.Updated, cancellationToken);
+        return ListAsync(tenantId, filter, parameters, status, cursor, limit, TicketSort.RequesterUpdated, cancellationToken);
     }
 
     public Task<SupportTicketPage> ListCreatedSinceAsync(Guid tenantId, string? cursor, TimeSpan initialWindow, int limit, CancellationToken cancellationToken = default)
@@ -394,8 +406,14 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
             TicketSort.Created => ("created_at DESC, number DESC", "(created_at, number) < (@after_at, @after_number)"),
             TicketSort.Priority => ($"{PriorityRank} DESC, updated_at DESC, number DESC",
                 $"({PriorityRank}, updated_at, number) < (@after_rank, @after_at, @after_number)"),
+            TicketSort.RequesterUpdated => ("requester_updated_at DESC, number DESC", "(requester_updated_at, number) < (@after_at, @after_number)"),
             _ => ("updated_at DESC, number DESC", "(updated_at, number) < (@after_at, @after_number)"),
         };
+        // Only a requester's list reads (and pays for) their time.
+        var forRequester = sort == TicketSort.RequesterUpdated;
+        var (columns, source) = forRequester
+            ? (TicketColumns + ", requester_updated_at", $"(SELECT t.*, {RequesterUpdatedAt} FROM support.vw_support_tickets t) k")
+            : (TicketColumns, "support.vw_support_tickets");
         var keyset = "";
         if (DecodeCursor(cursor, sort) is { } after)
         {
@@ -408,7 +426,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
         return await SupportDb.ReadAsync(dataSource, tenantId, async (connection, transaction) =>
         {
             var rows = (await connection.QueryAsync<TicketRow>(new CommandDefinition(
-                $"SELECT {TicketColumns} FROM support.vw_support_tickets WHERE tenant_id = @tenant_id AND ({filter}) " +
+                $"SELECT {columns} FROM {source} WHERE tenant_id = @tenant_id AND ({filter}) " +
                 $"AND (@status::text IS NULL OR status = @status::text){keyset} ORDER BY {orderBy} LIMIT @take",
                 parameters, transaction, cancellationToken: cancellationToken))).ToList();
 
@@ -422,7 +440,10 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
             if (hasMore)
             {
                 var last = rows[^1];
-                next = EncodeCursor(sort, Rank(last.priority), sort == TicketSort.Created ? last.created_at : last.updated_at, last.number);
+                // The cursor is opaque, not secret: a requester's carries their own time, and no priority.
+                next = forRequester
+                    ? EncodeCursor(sort, 0, last.requester_updated_at!.Value, last.number)
+                    : EncodeCursor(sort, Rank(last.priority), sort == TicketSort.Created ? last.created_at : last.updated_at, last.number);
             }
             return new SupportTicketPage(items, names, next);
         }, cancellationToken);
@@ -458,7 +479,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
 
     private static Task<TicketRow?> TicketRowAsync(NpgsqlConnection connection, IDbTransaction transaction, Guid tenantId, long number, CancellationToken cancellationToken) =>
         connection.QueryFirstOrDefaultAsync<TicketRow?>(new CommandDefinition(
-            $"SELECT {TicketColumns} FROM support.vw_support_tickets WHERE tenant_id = @tenant_id AND number = @number",
+            $"SELECT {TicketColumns}, {RequesterUpdatedAt} FROM support.vw_support_tickets t WHERE t.tenant_id = @tenant_id AND t.number = @number",
             new { tenant_id = tenantId, number }, transaction, cancellationToken: cancellationToken));
 
     /// <summary>The live files of <paramref name="messageIds"/>, oldest first.</summary>
@@ -570,6 +591,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
         ClosedByIdentityId = r.closed_by_identity_id,
         CreatedAt = SupportDb.Utc(r.created_at),
         UpdatedAt = SupportDb.Utc(r.updated_at),
+        RequesterUpdatedAt = SupportDb.Utc(r.requester_updated_at),
         RedactedAt = SupportDb.Utc(r.redacted_at),
         ReopenRequestPending = r.reopen_requested,
         Binding = r.live_channel_id is { } channel && r.live_application_id is { } app && r.live_guild_id is { } guild
@@ -635,6 +657,7 @@ public sealed class SupportTicketStore(NpgsqlDataSource dataSource) : ISupportTi
         public bool reopen_requested { get; init; }
         public DateTime created_at { get; init; }
         public DateTime updated_at { get; init; }
+        public DateTime? requester_updated_at { get; init; }
         public DateTime? redacted_at { get; init; }
         public long public_message_count { get; init; }
         public long internal_message_count { get; init; }

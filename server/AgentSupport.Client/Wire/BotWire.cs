@@ -206,7 +206,11 @@ public sealed record DiscordOpenTicketRequest(
     DiscordActorFacts Discord,
     Guid? CategoryId = null);
 
-/// <summary>A ticket as the bot shows it in a channel (staff see more on the console, not here).</summary>
+/// <summary>
+/// A ticket as the bot shows it in a channel (staff see more on the console, not here). Asked for by the ticket's
+/// requester, <see cref="Priority"/> is empty and <see cref="AssigneeName"/> null: empty rather than null, because a bot
+/// built before this reads a null priority as a broken answer.
+/// </summary>
 public sealed record DiscordTicket(
     long Number,
     string Subject,

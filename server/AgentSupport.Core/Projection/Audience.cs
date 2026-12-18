@@ -37,6 +37,7 @@ public abstract record ProjectedTicket
 /// Assignee, priority, internal never shown
 ///   counts, staff-added refs, legal
 ///   hold, transport binding ids
+/// "Updated", and the list's order: the last thing they can see; staff: the last change of any kind
 /// Attachments only on public messages all
 /// Events created, status, reopened, all, with actors
 ///                                     reopen_requested, reopen_declined,
@@ -159,7 +160,7 @@ public static class Audience
             Status = ticket.Status.ToWire(),
             Category = Category(ticket),
             CreatedAt = ticket.CreatedAt,
-            UpdatedAt = ticket.UpdatedAt,
+            UpdatedAt = ticket.RequireRequesterUpdatedAt(),
             LastMessageAt = row.LastPublicMessageAt,
             HasUnreadReply = HasUnreadReply(ticket, row.LastPublicMessageAt is not null, row.LastPublicMessageAuthorIdentityId),
             ReopenRequestPending = ticket.ReopenRequestPending,
@@ -216,7 +217,7 @@ public static class Audience
             Origin = ticket.Origin,
             CreatedVia = ticket.CreatedVia,
             CreatedAt = ticket.CreatedAt,
-            UpdatedAt = ticket.UpdatedAt,
+            UpdatedAt = ticket.RequireRequesterUpdatedAt(),
             ClosedAt = ticket.ClosedAt,
             RedactedAt = ticket.RedactedAt,
             ReopenRequestPending = ticket.ReopenRequestPending,

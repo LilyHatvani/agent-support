@@ -56,8 +56,29 @@ public sealed class AudienceTests
         LegalHoldReason = HoldReason,
         CreatedAt = T0,
         UpdatedAt = T0.AddHours(3),
+        RequesterUpdatedAt = T0.AddHours(2),
         Binding = new SupportTransportBinding(111_222_333_444_555_666, 222_333_444_555_666_777, ChannelId, T0),
     };
+
+    [Fact]
+    public void The_requesters_updated_is_their_own_time_and_staffs_is_the_rows()
+    {
+        var forRequester = Assert.IsType<ProjectedTicket.ForRequester>(Audience.Project(Transcript(), SupportViewer.Requester(Requester)));
+        var forStaff = Assert.IsType<ProjectedTicket.ForStaff>(Audience.Project(Transcript(), SupportViewer.Staff(OtherStaff)));
+
+        Assert.Equal(T0.AddHours(2), forRequester.Ticket.UpdatedAt);
+        Assert.Equal(T0.AddHours(3), forStaff.Ticket.UpdatedAt);
+    }
+
+    [Fact]
+    public void A_ticket_read_without_the_requesters_time_is_never_shown_to_them_with_staffs()
+    {
+        var blind = Ticket() with { RequesterUpdatedAt = null };
+
+        Assert.Throws<InvalidOperationException>(() => Audience.Project(Transcript() with { Ticket = blind }, SupportViewer.Requester(Requester)));
+        Assert.Throws<InvalidOperationException>(() => Audience.RequesterSummary(new SupportTicketSummaryRecord { Ticket = blind }, Requester));
+        Assert.IsType<ProjectedTicket.ForStaff>(Audience.Project(Transcript() with { Ticket = blind }, SupportViewer.Staff(OtherStaff)));
+    }
 
     private static SupportMessageRecord Message(Guid id, long seq, Guid? author, MessageAuthorRole role, MessageVisibility visibility, string content, bool masked = false) => new()
     {

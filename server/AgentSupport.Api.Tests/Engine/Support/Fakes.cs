@@ -21,6 +21,9 @@ public sealed class FakeAdapter : ITenantAdapter, ICapabilitySource
     public HashSet<string> VisibleRefs { get; } = new(StringComparer.Ordinal);
     public ConcurrentQueue<object> Posted { get; } = new();
     public volatile bool Down;
+
+    /// <summary>Subjects whose capability question alone is unavailable (the adapter answers the rest).</summary>
+    public ConcurrentDictionary<string, bool> DownFor { get; } = new(StringComparer.Ordinal);
     private int _capabilityCalls;
 
     public int CapabilityCalls => Volatile.Read(ref _capabilityCalls);
@@ -35,7 +38,7 @@ public sealed class FakeAdapter : ITenantAdapter, ICapabilitySource
     public Task<CapabilitiesResponse> CapabilitiesAsync(string sub, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _capabilityCalls);
-        if (Down) throw new TenantAdapterUnavailableException("down");
+        if (Down || DownFor.ContainsKey(sub)) throw new TenantAdapterUnavailableException("down");
         return Task.FromResult(Answers.TryGetValue(sub, out var answer) ? answer : new CapabilitiesResponse("ok", [], null));
     }
 

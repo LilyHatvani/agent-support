@@ -189,16 +189,7 @@ public static class StaffRoutes
         if (assignee is { } target && target != person.Caller.IdentityId)
         {
             var name = (await identities.GetNamesAsync([target], http.RequestAborted)).GetValueOrDefault(target);
-            if (name?.Subject is not { } sub) return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff);
-            switch (await capabilities.GetAsync(sub, AccessKind.Write, http.RequestAborted))
-            {
-                case CapabilityLookup.Fresh { Snapshot: var snapshot } when snapshot.Grants(SupportCapabilities.TicketAct):
-                    break;
-                case CapabilityLookup.Unavailable:
-                    return ApiResults.Error(StatusCodes.Status503ServiceUnavailable, SupportErrorCodes.CapabilityCheckUnavailable);
-                default:
-                    return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
-            }
+            if (await AssigneeRule.RefusalAsync(capabilities, name?.Subject, http.RequestAborted) is { } notStaff) return notStaff;
         }
 
         if (TicketStateMachine.Apply(TicketLifecycle.From(ticket), new LifecycleAction.Assign(assignee)) is LifecycleOutcome.Refused refused)

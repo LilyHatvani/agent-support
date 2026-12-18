@@ -196,6 +196,12 @@ public enum TicketSort
 
     /// <summary>Urgent, high, normal, low; within a priority, last change first.</summary>
     Priority,
+
+    /// <summary>
+    /// A requester's own list: last change they can see first (<see cref="SupportTicketRecord.RequesterUpdatedAt"/>). Its
+    /// order and its cursor carry nothing of staff's work. Never offered to the inbox.
+    /// </summary>
+    RequesterUpdated,
 }
 
 /// <summary>Ticket counts per status, and how many closed tickets wait on a reopen request.</summary>

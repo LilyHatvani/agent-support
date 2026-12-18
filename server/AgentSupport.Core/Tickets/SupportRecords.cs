@@ -44,7 +44,21 @@ public sealed record SupportTicketRecord
     public Guid? ClosedByIdentityId { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>The last change of the row, whoever made it. Staff's: an internal note, a priority or an assignment moves it.</summary>
     public required DateTimeOffset UpdatedAt { get; init; }
+
+    /// <summary>
+    /// The requester's "updated": opened, closed, the last public message, the last event they read or the last category move
+    /// (they read the category), whichever is latest.
+    /// Null where the read didn't ask for it (the staff lists); a requester's view refuses to be built then
+    /// (<see cref="RequireRequesterUpdatedAt"/>), never falling back to <see cref="UpdatedAt"/>.
+    /// </summary>
+    public DateTimeOffset? RequesterUpdatedAt { get; init; }
+
+    /// <summary><see cref="RequesterUpdatedAt"/>, or a failure: a requester is never shown staff's time in its place.</summary>
+    public DateTimeOffset RequireRequesterUpdatedAt() => RequesterUpdatedAt
+        ?? throw new InvalidOperationException("This ticket was read without its requester's time, so it can't be shown to them.");
 
     /// <summary>Set when the requester was erased. A redacted ticket is never reopened.</summary>
     public DateTimeOffset? RedactedAt { get; init; }

@@ -302,7 +302,7 @@ public static class BotRoutes
             await transport.BindChannelAsync(service.Tenant.Id, created.Number, app, request.GuildId, request.ChannelId, actor, service.CallerId, ct);
             await fanOut.TicketCreatedAsync(service.Tenant.Id, created.Number);
         }
-        return await DiscordTicketAsync(tickets, service, created.Number, ct) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
+        return await DiscordTicketAsync(tickets, service, created.Number, ct, staff: false) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
     }
 
     private static async Task<IResult> List(
@@ -341,7 +341,7 @@ public static class BotRoutes
 
     private static async Task<IResult> Act(
         HttpContext http, long number, ISupportTicketStore tickets, ISupportIdentityStore identities, ISupportTransportStore transport,
-        BotApplicationSetting bot, SupportFanOut fanOut)
+        BotApplicationSetting bot, StaffCapabilityResolver capabilities, SupportFanOut fanOut)
     {
         var service = http.Service();
         var ct = http.RequestAborted;
@@ -363,6 +363,10 @@ public static class BotRoutes
                 await StatusAsync(tickets, fanOut, service, number, actor, StatusActor.Staff, to, ct);
                 break;
             case "assign":
+                // Asked before the person gets an identity row here, so a refused name leaves nothing behind.
+                if (request.AssigneeSub is { } someone && someone != request.ActorSub
+                    && await AssigneeRule.RefusalAsync(capabilities, someone, ct) is { } notStaff)
+                    return notStaff;
                 Guid? assignee = request.AssigneeSub is { } sub ? await ServiceBodies.IdentityAsync(service, identities, sub, ct) : null;
                 await tickets.AssignAsync(service.Tenant.Id, number, actor, assignee, service.CallerId, ct);
                 if (await tickets.GetAsync(service.Tenant.Id, number, ct) is { } assigned)
@@ -386,7 +390,7 @@ public static class BotRoutes
             default:
                 throw new BadBodyException("'action' is close, status, assign or note.");
         }
-        return await DiscordTicketAsync(tickets, service, number, ct) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
+        return await DiscordTicketAsync(tickets, service, number, ct, staff) is { } view ? ApiResults.Ok(view) : ApiResults.NotFound();
     }
 
     private static async Task<IResult> Categories(HttpContext http, ISupportCategoryStore categories)
@@ -586,15 +590,15 @@ public static class BotRoutes
         return new DiscordStaffFacts(guild, string.Equals(q["administrator"].ToString(), "true", StringComparison.Ordinal), roles);
     }
 
-    private static async Task<DiscordTicket?> DiscordTicketAsync(ISupportTicketStore tickets, ServiceContext service, long number, CancellationToken ct)
+    private static async Task<DiscordTicket?> DiscordTicketAsync(ISupportTicketStore tickets, ServiceContext service, long number, CancellationToken ct, bool staff)
     {
         var transcript = await tickets.GetTranscriptAsync(service.Tenant.Id, number, ct);
-        return transcript is null ? null : DiscordView(transcript.Ticket, transcript.Names, staff: true);
+        return transcript is null ? null : DiscordView(transcript.Ticket, transcript.Names, staff);
     }
 
     private static DiscordTicket DiscordView(SupportTicketRecord t, IReadOnlyDictionary<Guid, SupportIdentityName> names, bool staff) => new(
-        t.Number, t.Subject, t.Status.ToWire(), t.Priority, t.CategoryName,
-        // A requester listing their own tickets on Discord sees what support. shows them: no assignee.
+        // A requester on Discord sees what the site shows them: no priority and no assignee.
+        t.Number, t.Subject, t.Status.ToWire(), staff ? t.Priority : "", t.CategoryName,
         staff && t.AssigneeIdentityId is { } a ? names.GetValueOrDefault(a)?.DisplayName : null,
         t.CreatedAt, t.Binding?.ChannelId);
 

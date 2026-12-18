@@ -188,6 +188,105 @@ public sealed class SupportStoreTests(SupportDatabaseFixture db) : IClassFixture
         Assert.True(await Tickets.HasUnreadAsync(tenant, requester));
     }
 
+    /// <summary>A requester's list as they read it: its rows in order, and the cursor of a one-row page.</summary>
+    private async Task<(string List, string? Cursor)> RequesterListAsync(Guid tenant, Guid requester)
+    {
+        var page = await Tickets.ListForRequesterAsync(tenant, requester, null, null, 50);
+        var first = await Tickets.ListForRequesterAsync(tenant, requester, null, null, 1);
+        return (string.Join('|', page.Items.Select(r => Audience.RequesterSummary(r, requester))), first.NextCursor);
+    }
+
+    [Fact]
+    public async Task Staffs_internal_work_moves_neither_the_requesters_time_nor_their_lists_order_nor_its_cursor()
+    {
+        var (tenant, requester, staff) = await ArrangeAsync();
+        var older = (await FileAsync(tenant, requester, "quiet-1")).Number;
+        var newer = (await FileAsync(tenant, requester, "quiet-2")).Number;
+        // In progress first: assigning an open ticket changes its status, which is the requester's to read.
+        foreach (var number in new[] { older, newer })
+            await Tickets.SetStatusAsync(tenant, number, staff, StatusActor.Staff, TicketStatus.InProgress);
+        var before = await RequesterListAsync(tenant, requester);
+        var own = (await Tickets.GetAsync(tenant, older))!;
+
+        await Tickets.AddMessageAsync(tenant, older, new NewSupportMessage
+        {
+            AuthorIdentityId = staff, AuthorRole = MessageAuthorRole.Staff, Visibility = MessageVisibility.Internal, Content = "Between us.", Origin = "web",
+        });
+        Assert.Equal(before, await RequesterListAsync(tenant, requester));
+        Assert.True(await Tickets.SetPriorityAsync(tenant, older, staff, "urgent"));
+        Assert.Equal(before, await RequesterListAsync(tenant, requester));
+        Assert.True((await Tickets.AssignAsync(tenant, older, staff, staff)).Changed);
+        Assert.Equal(before, await RequesterListAsync(tenant, requester));
+        await db.ExecuteAsync("UPDATE support.support_tickets SET legal_hold_until = NOW() + INTERVAL '1 day', updated_at = NOW() WHERE tenant_id = @t AND number = @n",
+            ("t", tenant), ("n", older));
+        Assert.Equal(before, await RequesterListAsync(tenant, requester));
+
+        var after = (await Tickets.GetAsync(tenant, older))!;
+        Assert.Equal(own.RequesterUpdatedAt, after.RequesterUpdatedAt);
+        Assert.True(after.UpdatedAt > own.UpdatedAt);   // staff still read the real time, and their inbox leads with it
+        Assert.Equal(older, (await Tickets.ListForStaffAsync(tenant, new StaffTicketQuery { Limit = 50 })).Items[0].Ticket.Number);
+    }
+
+    [Fact]
+    public async Task What_the_requester_can_read_moves_their_time_and_the_ticket_to_the_top()
+    {
+        var (tenant, requester, staff) = await ArrangeAsync();
+        var number = (await FileAsync(tenant, requester, "moves-1")).Number;
+        await FileAsync(tenant, requester, "moves-2");
+
+        async Task Moves(Func<Task> write)
+        {
+            var before = (await Tickets.GetAsync(tenant, number))!.RequesterUpdatedAt;
+            await write();
+            var after = (await Tickets.GetAsync(tenant, number))!.RequesterUpdatedAt;
+            Assert.True(after > before, $"{after:O} is not after {before:O}");
+            var top = (await Tickets.ListForRequesterAsync(tenant, requester, null, null, 50)).Items[0].Ticket;
+            Assert.Equal((number, after), (top.Number, top.RequesterUpdatedAt));
+        }
+
+        await Moves(() => Tickets.SetStatusAsync(tenant, number, staff, StatusActor.Staff, TicketStatus.InProgress));
+        await Moves(() => Tickets.AddMessageAsync(tenant, number, new NewSupportMessage
+        {
+            AuthorIdentityId = staff, AuthorRole = MessageAuthorRole.Staff, Visibility = MessageVisibility.Public, Content = "Try again now.", Origin = "web",
+        }));
+        await Moves(() => Tickets.AddMessageAsync(tenant, number, Requester(requester, "It works.")));
+        await Moves(() => Tickets.SetStatusAsync(tenant, number, staff, StatusActor.Staff, TicketStatus.Closed));
+        await Moves(() => Tickets.RequestReopenAsync(tenant, number, requester, "It broke again."));
+        await Moves(() => Tickets.DeclineReopenAsync(tenant, number, staff, "Please open a new one."));
+        await Moves(() => Tickets.ReopenAsync(tenant, number, staff, "Our mistake."));
+
+        // A category is staff's to set, but the requester reads it, so its move is a change they can see.
+        var category = await new SupportCategoryStore(db.Runtime).CreateAsync(tenant, new SupportCategoryChange { Name = "Moves" });
+        await Moves(() => Tickets.SetCategoryAsync(tenant, number, staff, category));
+        await Moves(() => Tickets.SetCategoryAsync(tenant, number, staff, null));
+    }
+
+    [Fact]
+    public async Task The_requesters_list_pages_in_their_own_order_without_a_gap_or_a_repeat()
+    {
+        var (tenant, requester, staff) = await ArrangeAsync();
+        var numbers = new List<long>();
+        for (var i = 0; i < 5; i++) numbers.Add((await FileAsync(tenant, requester, $"order-{i}")).Number);
+        foreach (var number in numbers.Take(3)) await Tickets.SetPriorityAsync(tenant, number, staff, "high");
+
+        var seen = new List<long>();
+        string? cursor = null;
+        do
+        {
+            var page = await Tickets.ListForRequesterAsync(tenant, requester, null, cursor, 2);
+            seen.AddRange(page.Items.Select(r => r.Ticket.Number));
+            cursor = page.NextCursor;
+        }
+        while (cursor is not null);
+
+        Assert.Equal(numbers.AsEnumerable().Reverse(), seen);
+
+        // A cursor from a host without the requester's own order (a deploy under way) starts the list again, never an error.
+        var old = (await Tickets.ListForStaffAsync(tenant, new StaffTicketQuery { Limit = 1 })).NextCursor;
+        Assert.NotNull(old);
+        Assert.Equal(numbers[^1], (await Tickets.ListForRequesterAsync(tenant, requester, null, old, 2)).Items[0].Ticket.Number);
+    }
+
     public static TheoryData<TicketStatus, TicketStatus> EveryPair()
     {
         var data = new TheoryData<TicketStatus, TicketStatus>();

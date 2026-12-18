@@ -48,6 +48,41 @@ public sealed class StaffTests(SupportDatabaseFixture database) : IAsyncLifetime
 
     private static StringContent Json(object body) => new(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
+    private async Task<string?> AssigneeAsync(long number) => (string?)(await database.RuntimeRowAsync(
+        "SELECT assignee_identity_id::text AS a FROM support.vw_support_tickets WHERE tenant_id = @t AND number = @n",
+        ("t", SupportDatabaseFixture.IntegratedTenantId), ("n", number)))!["a"];
+
+    [Fact]
+    public async Task A_ticket_is_given_to_someone_else_only_while_they_can_act_on_tickets()
+    {
+        var number = await TicketAsync();
+        var other = $"o{SupportDatabaseFixture.Unique()}";
+        _api.Adapter.Staff(other, "Other Ola", "ticket.view", "ticket.act");
+        Task<Guid> PersonAsync(string sub) => database.IdentityAsync(SupportDatabaseFixture.IntegratedTenantId, SupportDatabaseFixture.IntegratedIssuer, sub);
+        var (requesterId, viewerId, otherId) = (await PersonAsync(_requester), await PersonAsync(_viewer), await PersonAsync(other));
+        var (foreignTenant, _, foreignIssuer) = await database.NewTenantAsync();
+        var foreignId = await database.IdentityAsync(foreignTenant, foreignIssuer, other);   // a staffer's subject, another tenant's person
+        using var actor = _api.As(_actor);
+        Task<HttpResponseMessage> AssignAsync(Guid id) => actor.PostJsonAsync($"{Staff}/tickets/{number}/assign", new { assignee = id.ToString("D") });
+
+        foreach (var notStaff in new[] { requesterId, viewerId, Guid.NewGuid() })
+        {
+            var refused = await AssignAsync(notStaff);
+            Assert.Equal((HttpStatusCode.Conflict, "assignee_not_staff"), (refused.StatusCode, await refused.CodeAsync()));
+        }
+        Assert.False((await AssignAsync(foreignId)).IsSuccessStatusCode);
+        Assert.Null(await AssigneeAsync(number));
+
+        _api.Adapter.DownFor[other] = true;
+        var unknown = await AssignAsync(otherId);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "capability_check_unavailable"), (unknown.StatusCode, await unknown.CodeAsync()));
+        Assert.Null(await AssigneeAsync(number));
+        _api.Adapter.DownFor.TryRemove(other, out _);
+
+        Assert.Equal(HttpStatusCode.OK, (await AssignAsync(otherId)).StatusCode);
+        Assert.Equal(otherId.ToString("D"), await AssigneeAsync(number));
+    }
+
     [Fact]
     public async Task View_only_staff_read_and_every_write_is_403()
     {

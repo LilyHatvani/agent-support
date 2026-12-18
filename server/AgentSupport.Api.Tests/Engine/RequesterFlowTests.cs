@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentSupport.Client;
 using AgentSupport.Client.Wire;
 using AgentSupport.Core.Tests.Database;
 using AgentSupport.Api.Tests.Support;
@@ -113,6 +114,56 @@ public sealed class RequesterFlowTests(SupportDatabaseFixture database) : IAsync
         Assert.Equal(1, counts.GetProperty("publicMessages").GetInt32());
         Assert.Equal(1, counts.GetProperty("internalNotes").GetInt32());
         Assert.Equal(1, counts.GetProperty("attachments").GetInt32());
+    }
+
+    [Fact]
+    public async Task Staffs_internal_work_changes_nothing_the_requester_can_read_on_any_door()
+    {
+        using var alice = _api.As(_alice);
+        using var agent = _api.As(_agent);
+        using var platform = _api.Service(SupportServiceCallers.Platform, SupportApiFactory.PlatformSecret);
+        using var bot = _api.Service(SupportServiceCallers.Bot, SupportApiFactory.BotSecret);
+        var number = await CreateAsync(alice);
+        await CreateAsync(alice);
+        Assert.Equal(HttpStatusCode.OK, (await agent.PatchAsync($"{Staff}/tickets/{number}", JsonContent(new { status = "in_progress" }))).StatusCode);
+
+        // The requester's own routes, the route a platform lists their tickets by, and what was written for their stream and inbox.
+        async Task<string> ReadsAsync()
+        {
+            var reads = new List<string>();
+            foreach (var path in new[] { $"{Me}/tickets", $"{Me}/tickets?limit=1", $"{Me}/tickets/{number}", $"{Me}/tickets/{number}/messages", $"{Me}/unread" })
+                reads.Add(await (await alice.GetAsync(path)).Content.ReadAsStringAsync());
+            reads.Add(await (await platform.GetAsync($"/api/internal/helpdesk/tenants/main/people/{_alice}/tickets")).Content.ReadAsStringAsync());
+            // Their list on Discord, as the bot asks for it on their behalf (not staff there).
+            reads.Add(await (await bot.GetAsync($"/api/internal/helpdesk/tenants/main/discord/tickets?actorSub={_alice}&guildId=950000000000000001&administrator=false")).Content.ReadAsStringAsync());
+            var told = await database.RuntimeRowsAsync(
+                "SELECT delivery_id FROM support.vw_support_deliveries WHERE tenant_id = @t AND number = @n AND kind <> 'staff_event'",
+                ("t", SupportDatabaseFixture.IntegratedTenantId), ("n", number));
+            reads.Add(told.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join('\n', reads);
+        }
+
+        var before = await ReadsAsync();
+        Assert.Contains($"\"number\":{number}", before);
+        Assert.Contains($"\"number\":{number}", before.Split('\n')[6]);   // the bot's read lists it, with nothing of staff's
+        Assert.Contains("\"priority\":\"\"", before.Split('\n')[6]);
+
+        var note = await agent.PostJsonAsync($"{Staff}/tickets/{number}/messages",
+            new { content = "Between us.", visibility = "internal", staffMasked = false, clientMessageId = "quiet-1" });
+        Assert.Equal(HttpStatusCode.Created, note.StatusCode);
+        Assert.Equal(before, await ReadsAsync());
+        Assert.Equal(HttpStatusCode.OK, (await agent.PatchAsync($"{Staff}/tickets/{number}", JsonContent(new { priority = "urgent" }))).StatusCode);
+        Assert.Equal(before, await ReadsAsync());
+        Assert.Equal(HttpStatusCode.OK, (await agent.PostJsonAsync($"{Staff}/tickets/{number}/assign", new { assignee = "me" })).StatusCode);
+        Assert.Equal(before, await ReadsAsync());
+        Assert.Equal(HttpStatusCode.OK, (await agent.PostJsonAsync($"{Staff}/tickets/{number}/assign", new { assignee = (string?)null })).StatusCode);
+        Assert.Equal(before, await ReadsAsync());
+
+        var reply = await agent.PostJsonAsync($"{Staff}/tickets/{number}/messages",
+            new { content = "Try again now.", visibility = "public", staffMasked = false, clientMessageId = "loud-1" });
+        Assert.Equal(HttpStatusCode.Created, reply.StatusCode);
+        Assert.Equal(number, (await (await alice.GetAsync($"{Me}/tickets")).JsonAsync()).GetProperty("items")[0].GetProperty("number").GetInt64());
+        Assert.NotEqual(before, await ReadsAsync());
     }
 
     [Fact]
