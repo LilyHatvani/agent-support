@@ -69,6 +69,21 @@ public sealed class DiscordActionTests(SupportDatabaseFixture database) : IAsync
     }
 
     [Fact]
+    public async Task An_assignee_named_by_discord_id_here_is_refused_and_never_reads_as_unassign()
+    {
+        var number = await TicketAsync();
+        Assert.Equal(HttpStatusCode.OK, (await ActAsync(number, _moderator, "assign", _staff, _agent)).StatusCode);
+        var assigned = await AssigneeAsync(number);
+
+        using var bot = Bot();
+        var byDiscord = await bot.PostJsonAsync($"{Discord}/tickets/{number}/actions",
+            new DiscordTicketActionRequest(_moderator, "assign", _staff, AssigneeDiscordUserId: 810_000_000_000_000_123));
+
+        Assert.Equal(HttpStatusCode.BadRequest, byDiscord.StatusCode);
+        Assert.Equal(assigned, await AssigneeAsync(number));
+    }
+
+    [Fact]
     public async Task Each_assignment_asks_again_so_a_revoked_person_is_refused_the_next_time()
     {
         var number = await TicketAsync();

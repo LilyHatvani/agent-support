@@ -288,6 +288,9 @@ public sealed class TicketBotEdgeTests(SupportDatabaseFixture db) : IClassFixtur
             StandaloneHost.BotApplication, factsA), _ct));
         await AssertNotFound(() => onB.ReportMemberFactsAsync(new DiscordMemberFactsRequest(a.Guild, [new DiscordMemberFact(member.UserId, true, [])]), _ct));
         Assert.Null(await onB.GetDiscordChannelAsync(channelA, _ct));
+        // B's own ticket channel asked with A's server's facts (an Administrator there): not found, never B's staff view.
+        var (channelB, _) = await OpenAsync(b, _h.Member(b.Guild, Snowflake(), "Bea"));
+        Assert.Null(await onB.GetDiscordChannelAsync(channelB, factsA, _ct));
         // A community's actor is the Discord member: a subject in the body is refused.
         var withSub = await Assert.ThrowsAsync<SupportServiceException>(() => _h.Support.WithTenant(a.Key).ActOnDiscordTicketAsync(numberA,
             new DiscordTicketActionRequest("some-account", "close", factsA), _ct));
