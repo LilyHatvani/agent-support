@@ -35,11 +35,15 @@ public sealed class FakeAdapter : ITenantAdapter, ICapabilitySource
 
     public void Revoke(string sub) => Answers[sub] = new CapabilitiesResponse("ok", [], Names.GetValueOrDefault(sub));
 
-    public Task<CapabilitiesResponse> CapabilitiesAsync(string sub, CancellationToken cancellationToken)
+    /// <summary>Runs while a subject's capabilities are being asked, before the answer: what happens meanwhile elsewhere.</summary>
+    public Func<string, Task>? OnAsk { get; set; }
+
+    public async Task<CapabilitiesResponse> CapabilitiesAsync(string sub, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _capabilityCalls);
+        if (OnAsk is { } meanwhile) await meanwhile(sub);
         if (Down || DownFor.ContainsKey(sub)) throw new TenantAdapterUnavailableException("down");
-        return Task.FromResult(Answers.TryGetValue(sub, out var answer) ? answer : new CapabilitiesResponse("ok", [], null));
+        return Answers.TryGetValue(sub, out var answer) ? answer : new CapabilitiesResponse("ok", [], null);
     }
 
     async Task<CapabilitySnapshot> ICapabilitySource.GetAsync(string subject, CancellationToken cancellationToken)

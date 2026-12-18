@@ -98,6 +98,95 @@ public sealed class DiscordActionTests(SupportDatabaseFixture database) : IAsync
     }
 
     [Fact]
+    public async Task A_merged_subject_is_asked_about_as_the_person_it_was_merged_into()
+    {
+        var number = await TicketAsync();
+        var (staffer, stranger, newcomer) = ($"g{SupportDatabaseFixture.Unique()}", $"n{SupportDatabaseFixture.Unique()}", $"k{SupportDatabaseFixture.Unique()}");
+        _api.Adapter.Staff(staffer, "Gone Gil", "ticket.view", "ticket.act");
+        _api.Adapter.Staff(newcomer, "Kept Kai", "ticket.view", "ticket.act");
+        foreach (var sub in new[] { staffer, stranger, newcomer, _agent })
+            await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, sub);
+        using var platform = _api.Service(SupportServiceCallers.Platform, SupportApiFactory.PlatformSecret);
+        const string Merge = "/api/internal/helpdesk/tenants/main/identities/merge";
+        Assert.Equal(HttpStatusCode.OK, (await platform.PostJsonAsync(Merge, new IdentityMergeRequest(staffer, stranger))).StatusCode);
+
+        // The staffer's old subject now answers as someone who can't take tickets: refused, nothing assigned.
+        var refused = await ActAsync(number, _moderator, "assign", _staff, staffer);
+        Assert.Equal((HttpStatusCode.Conflict, "assignee_not_staff"), (refused.StatusCode, await refused.CodeAsync()));
+        Assert.Null(await AssigneeAsync(number));
+
+        // And the other way: a subject merged into a staffer is given the ticket as that staffer.
+        var orphan = $"h{SupportDatabaseFixture.Unique()}";
+        await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, orphan);
+        Assert.Equal(HttpStatusCode.OK, (await platform.PostJsonAsync(Merge, new IdentityMergeRequest(orphan, newcomer))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await ActAsync(number, _moderator, "assign", _staff, orphan)).StatusCode);
+        Assert.Equal((await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, newcomer)).ToString("D"), await AssigneeAsync(number));
+    }
+
+    [Fact]
+    public async Task A_merge_landing_while_the_assignee_is_asked_about_gives_the_ticket_to_no_one()
+    {
+        var number = await TicketAsync();
+        var (staffer, stranger) = ($"g{SupportDatabaseFixture.Unique()}", $"n{SupportDatabaseFixture.Unique()}");
+        _api.Adapter.Staff(staffer, "Gone Gil", "ticket.view", "ticket.act");
+        foreach (var sub in new[] { staffer, stranger })
+            await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, sub);
+        using var platform = _api.Service(SupportServiceCallers.Platform, SupportApiFactory.PlatformSecret);
+        _api.Adapter.OnAsk = async sub =>
+        {
+            if (sub != staffer) return;
+            _api.Adapter.OnAsk = null;
+            var merged = await platform.PostJsonAsync("/api/internal/helpdesk/tenants/main/identities/merge", new IdentityMergeRequest(staffer, stranger));
+            Assert.Equal(HttpStatusCode.OK, merged.StatusCode);
+        };
+
+        var answer = await ActAsync(number, _moderator, "assign", _staff, staffer);
+
+        Assert.Equal((HttpStatusCode.Conflict, "assignee_not_staff"), (answer.StatusCode, await answer.CodeAsync()));
+        Assert.Null(await AssigneeAsync(number));
+    }
+
+    [Fact]
+    public async Task A_subject_first_seen_while_it_is_asked_about_and_merged_away_gives_the_ticket_to_no_one()
+    {
+        var number = await TicketAsync();
+        var (staffer, stranger) = ($"g{SupportDatabaseFixture.Unique()}", $"n{SupportDatabaseFixture.Unique()}");
+        _api.Adapter.Staff(staffer, "New Nell", "ticket.view", "ticket.act");
+        await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, stranger);
+        using var platform = _api.Service(SupportServiceCallers.Platform, SupportApiFactory.PlatformSecret);
+        _api.Adapter.OnAsk = async sub =>
+        {
+            if (sub != staffer) return;
+            _api.Adapter.OnAsk = null;
+            await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, staffer);
+            var merged = await platform.PostJsonAsync("/api/internal/helpdesk/tenants/main/identities/merge", new IdentityMergeRequest(staffer, stranger));
+            Assert.Equal(HttpStatusCode.OK, merged.StatusCode);
+        };
+
+        var answer = await ActAsync(number, _moderator, "assign", _staff, staffer);
+
+        Assert.Equal((HttpStatusCode.Conflict, "assignee_not_staff"), (answer.StatusCode, await answer.CodeAsync()));
+        Assert.Null(await AssigneeAsync(number));
+    }
+
+    [Fact]
+    public async Task An_erased_identity_is_asked_about_no_one_and_given_nothing()
+    {
+        var number = await TicketAsync();
+        var gone = await database.IdentityAsync(Tenant, SupportDatabaseFixture.IntegratedIssuer, $"e{SupportDatabaseFixture.Unique()}");
+        await database.ExecuteAsync("UPDATE support.support_identities SET subject = 'erased:' || id, display_name = NULL, erased_at = NOW() WHERE id = @id", ("id", gone));
+        var literal = $"erased:{gone}";
+        _api.Adapter.Staff(literal, "Nobody", "ticket.view", "ticket.act");
+        var asked = _api.Adapter.CapabilityCalls;
+
+        var answer = await ActAsync(number, _moderator, "assign", _staff, literal);
+
+        Assert.Equal((HttpStatusCode.Conflict, "assignee_not_staff"), (answer.StatusCode, await answer.CodeAsync()));
+        Assert.Null(await AssigneeAsync(number));
+        Assert.Equal(asked, _api.Adapter.CapabilityCalls);
+    }
+
+    [Fact]
     public async Task Discord_staff_still_take_a_ticket_themselves_and_give_one_back()
     {
         var number = await TicketAsync();

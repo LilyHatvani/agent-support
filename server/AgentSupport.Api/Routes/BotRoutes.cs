@@ -363,11 +363,28 @@ public static class BotRoutes
                 await StatusAsync(tickets, fanOut, service, number, actor, StatusActor.Staff, to, ct);
                 break;
             case "assign":
-                // Asked before the person gets an identity row here, so a refused name leaves nothing behind.
-                if (request.AssigneeSub is { } someone && someone != request.ActorSub
-                    && await AssigneeRule.RefusalAsync(capabilities, someone, ct) is { } notStaff)
-                    return notStaff;
+                // Asked before the person gets an identity row here, so a refused name leaves nothing behind. Asked of the
+                // person the ticket would go to: a merged subject is assigned as the one it was merged into, so that one's
+                // subject is the one asked, and the ticket goes only to the identity that was asked about.
+                Guid? asked = null;
+                string? askedSubject = null;
+                if (request.AssigneeSub is { } someone && someone != request.ActorSub)
+                {
+                    askedSubject = someone;
+                    if (await ServiceBodies.FindIdentityAsync(service, identities, someone, ct) is { } known)
+                    {
+                        asked = known;
+                        // An identity with no subject is erased: no one to ask, so no one to give it to.
+                        askedSubject = (await identities.GetNamesAsync([known], ct)).GetValueOrDefault(known)?.Subject;
+                    }
+                    if (await AssigneeRule.RefusalAsync(capabilities, askedSubject, ct) is { } notStaff) return notStaff;
+                }
                 Guid? assignee = request.AssigneeSub is { } sub ? await ServiceBodies.IdentityAsync(service, identities, sub, ct) : null;
+                // A merge that landed while the adapter was asked moves the subject to someone no one asked about.
+                if (askedSubject is not null && assignee is { } resolved
+                    && (asked is { } pinned ? resolved != pinned
+                        : (await identities.GetNamesAsync([resolved], ct)).GetValueOrDefault(resolved)?.Subject != askedSubject))
+                    return ApiResults.Error(StatusCodes.Status409Conflict, HostCodes.AssigneeNotStaff, "That person can't take tickets.");
                 await tickets.AssignAsync(service.Tenant.Id, number, actor, assignee, service.CallerId, ct);
                 if (await tickets.GetAsync(service.Tenant.Id, number, ct) is { } assigned)
                 {
