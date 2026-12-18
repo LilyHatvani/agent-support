@@ -249,6 +249,14 @@ public sealed class HttpSupportServiceClient : ISupportPlatformService, ISupport
         return await ReadOrNullOnNotFoundAsync<DiscordChannelInfo>(response, cancellationToken);
     }
 
+    public async Task<DiscordChannelInfo?> GetDiscordChannelAsync(ulong channelId, DiscordActorFacts discord, CancellationToken cancellationToken = default)
+    {
+        Require(SupportServiceCallers.Bot);
+        ArgumentNullException.ThrowIfNull(discord);
+        using var response = await SendAsync(HttpMethod.Get, $"discord/channels/{Id(channelId)}" + Query([.. FactsQuery(discord)]), null, cancellationToken);
+        return await ReadOrNullOnNotFoundAsync<DiscordChannelInfo>(response, cancellationToken);
+    }
+
     public async Task<DiscordTicket> ActOnDiscordTicketAsync(long number, DiscordTicketActionRequest action, CancellationToken cancellationToken = default)
     {
         Require(SupportServiceCallers.Bot);

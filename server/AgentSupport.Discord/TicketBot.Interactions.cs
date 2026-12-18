@@ -131,13 +131,18 @@ public sealed partial class TicketBot
 
     private async Task<string> InfoAsync(BotInteraction i, Community community, CancellationToken ct)
     {
-        var info = await community.Client.GetDiscordChannelAsync(i.ChannelId, ct);
+        // As the member asking: priority and the assignee are shown to staff only.
+        var info = await community.Client.GetDiscordChannelAsync(i.ChannelId, Facts(i.GuildId, i.Member), ct);
         if (info is null) return "Use this inside a ticket's channel.";
         var url = community.TicketUrl(info.Number);
+        // The desk sends a priority only to staff; without one, priority and assignee aren't this person's to see.
+        var staffView = info.Priority is { Length: > 0 };
+        var priority = staffView ? $" · **Priority:** {Cap(info.Priority)}" : "";
+        var assignee = staffView ? $" · **Assigned to:** {TicketText.Escape(info.AssigneeName ?? "Nobody yet")}" : "";
         return $"""
             **Ticket #{info.Number}**: {TicketText.Escape(info.Subject)}
-            **Status:** {StatusName(info.Status)} · **Priority:** {Cap(info.Priority)}
-            **Category:** {TicketText.Escape(info.CategoryName ?? "None")} · **Assigned to:** {TicketText.Escape(info.AssigneeName ?? "Nobody yet")}
+            **Status:** {StatusName(info.Status)}{priority}
+            **Category:** {TicketText.Escape(info.CategoryName ?? "None")}{assignee}
             **Opened:** {info.CreatedAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)}{(url is null ? "" : "\n" + url)}
             """;
     }

@@ -67,8 +67,17 @@ public interface ISupportBotService
     /// <summary><c>GET discord/tickets</c>: staff (per) see all, anyone else their own.</summary>
     Task<DiscordTicketPage> ListDiscordTicketsAsync(string? actorSub, DiscordActorFacts discord, string? status = null, string? cursor = null, CancellationToken cancellationToken = default);
 
-    /// <summary><c>GET discord/channels/{channelId}</c>; null when the channel isn't bound to a ticket.</summary>
+    /// <summary>
+    /// <c>GET discord/channels/{channelId}</c>; null when the channel isn't bound to a ticket. Priority and assignee are
+    /// empty: asked this way, no one is known to be staff.
+    /// </summary>
     Task<DiscordChannelInfo?> GetDiscordChannelAsync(ulong channelId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <c>GET discord/channels/{channelId}</c> as the member in <paramref name="discord"/>: priority and assignee only when
+    /// they are the server's staff.
+    /// </summary>
+    Task<DiscordChannelInfo?> GetDiscordChannelAsync(ulong channelId, DiscordActorFacts discord, CancellationToken cancellationToken = default);
 
     Task<DiscordTicket> ActOnDiscordTicketAsync(long number, DiscordTicketActionRequest action, CancellationToken cancellationToken = default);
 

@@ -347,8 +347,12 @@ public static class BotRoutes
         var transcript = await tickets.GetTranscriptAsync(service.Tenant.Id, number, http.RequestAborted);
         if (transcript is null) return ApiResults.NotFound();
         var t = transcript.Ticket;
-        var assignee = t.AssigneeIdentityId is { } a ? transcript.Names.GetValueOrDefault(a)?.DisplayName : null;
-        return ApiResults.Ok(new DiscordChannelInfo(t.Number, t.Subject, t.Status.ToWire(), t.Priority, t.CategoryName, assignee, t.CreatedAt));
+        // Priority and assignee are staff's (the Audience rule DiscordView keeps): shown only when the asker's Discord facts
+        // say staff. Asked without facts (the bot finding a channel's ticket number), they are left out.
+        var staff = http.Request.Query.ContainsKey("guildId")
+            && await IsDiscordStaffAsync(service, BotActors.Facts(service, ActorFactsFromQuery(http.Request)), transport, bot, http.RequestAborted);
+        var assignee = staff && t.AssigneeIdentityId is { } a ? transcript.Names.GetValueOrDefault(a)?.DisplayName : null;
+        return ApiResults.Ok(new DiscordChannelInfo(t.Number, t.Subject, t.Status.ToWire(), staff ? t.Priority : "", t.CategoryName, assignee, t.CreatedAt));
     }
 
     private static async Task<IResult> Act(
@@ -431,6 +435,8 @@ public static class BotRoutes
                     // nothing behind. Asked of the person the ticket would go to: a merged subject is assigned as the one it
                     // was merged into, so that one's subject is the one asked, and the ticket goes only to the identity that
                     // was asked about.
+                    // An assignee named the community's way would otherwise read as "unassign".
+                    if (request.AssigneeDiscordUserId is not null) throw new BadBodyException("This tenant's assignee is 'assigneeSub'.");
                     Guid? asked = null;
                     string? askedSubject = null;
                     if (request.AssigneeSub is { } someone && someone != request.ActorSub)

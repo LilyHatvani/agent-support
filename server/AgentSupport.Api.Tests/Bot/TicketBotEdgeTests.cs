@@ -504,4 +504,54 @@ public sealed class TicketBotEdgeTests(SupportDatabaseFixture db) : IClassFixtur
         var refused = await Assert.ThrowsAsync<SupportServiceException>(call);
         Assert.Equal(404, refused.Status);
     }
+
+    [Fact]
+    public async Task Ticket_info_shows_priority_and_assignee_to_staff_only()
+    {
+        var s = await ConnectedAsync();
+        var member = _h.Member(s.Guild, Snowflake(), "Rae");
+        var staffer = _h.Member(s.Guild, Snowflake(), "Sam", false, s.SupportRole);
+        var (channel, _) = await OpenAsync(s, member);
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, channel, staffer, TicketCommands.Ticket, "assign",
+            options: new() { ["user"] = new BotOption(Id: staffer.UserId, Member: staffer) }), _ct);
+        Assert.Contains("is assigned to", _h.LastAnswer());
+
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, channel, member, TicketCommands.Ticket, "info"), _ct);
+        var asRequester = _h.LastAnswer();
+        Assert.Contains("Ticket #", asRequester);
+        Assert.DoesNotContain("Priority", asRequester);
+        Assert.DoesNotContain("Assigned to", asRequester);
+        Assert.DoesNotContain("Sam", asRequester);
+
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, channel, staffer, TicketCommands.Ticket, "info"), _ct);
+        Assert.Contains("Priority", _h.LastAnswer());
+        Assert.Contains("Sam", _h.LastAnswer());
+
+        // Asked with no one's facts (the bot finding a channel's ticket), the desk leaves both out.
+        var bare = await _h.Support.WithTenant(s.Key).GetDiscordChannelAsync(channel, _ct);
+        Assert.Equal("", bare!.Priority);
+        Assert.Null(bare.AssigneeName);
+    }
+
+    [Fact]
+    public async Task A_member_without_the_support_role_is_not_assigned_a_ticket_and_one_with_it_is()
+    {
+        var s = await ConnectedAsync();
+        var member = _h.Member(s.Guild, Snowflake(), "Rae");
+        var bystander = _h.Member(s.Guild, Snowflake(), "Bo");
+        var staffer = _h.Member(s.Guild, Snowflake(), "Sam", false, s.SupportRole);
+        var (channel, number) = await OpenAsync(s, member);
+        async Task<JsonValueKind> AssigneeAsync() =>
+            (await Json(await s.OwnerWeb.GetAsync($"/api/helpdesk/tenants/{s.Key}/staff/tickets/{number}", _ct))).GetProperty("assignee").ValueKind;
+
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, channel, s.Owner, TicketCommands.Ticket, "assign",
+            options: new() { ["user"] = new BotOption(Id: bystander.UserId, Member: bystander) }), _ct);
+        Assert.DoesNotContain("is assigned to", _h.LastAnswer());
+        Assert.Equal(JsonValueKind.Null, await AssigneeAsync());
+
+        await _h.Bot.OnInteractionAsync(_h.Command(s.Guild, channel, s.Owner, TicketCommands.Ticket, "assign",
+            options: new() { ["user"] = new BotOption(Id: staffer.UserId, Member: staffer) }), _ct);
+        Assert.Contains("is assigned to", _h.LastAnswer());
+        Assert.NotEqual(JsonValueKind.Null, await AssigneeAsync());
+    }
 }

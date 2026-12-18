@@ -250,6 +250,44 @@ public sealed class StandaloneDeskTests : IClassFixture<SupportDatabaseFixture>,
     }
 
     [Fact]
+    public async Task A_community_ticket_goes_only_to_someone_who_is_the_communitys_staff_at_that_moment()
+    {
+        var key = await CommunityAsync();
+        var category = await CategoryAsync(_owner, key);
+        var requester = await _host.SignedInAsync(Snowflake(), "Asking Ann");
+        var number = await OpenAsync(requester, key, category);
+        var requesterIdentity = (await Json(await _owner.GetAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{number}")))
+            .GetProperty("requester").GetProperty("identityId").GetString();
+
+        var staffDiscord = Snowflake();
+        await _owner.PostAsJsonAsync($"/api/communities/{key}/staff", new { discordUserId = staffDiscord, role = "staff" });
+        var staff = await _host.SignedInAsync(staffDiscord, "Staff Sam");
+        var staffAccount = (await Json(await staff.GetAsync("/api/auth/me"))).GetProperty("accountId").GetString();
+        var ownTicket = await OpenAsync(staff, key, category, "My own question.");
+        var staffIdentity = (await Json(await _owner.GetAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{ownTicket}")))
+            .GetProperty("requester").GetProperty("identityId").GetString();
+        async Task<JsonElement> AssigneeAsync() =>
+            (await Json(await _owner.GetAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{number}"))).GetProperty("assignee");
+
+        // A member who isn't staff is refused, and the ticket stays unassigned.
+        var refused = await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{number}/assign", new { assignee = requesterIdentity });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("assignee_not_staff", (await Json(refused)).GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, (await AssigneeAsync()).ValueKind);
+
+        // The community's staffer is given it.
+        var given = await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{number}/assign", new { assignee = staffIdentity });
+        Assert.Equal(HttpStatusCode.OK, given.StatusCode);
+        Assert.NotEqual(JsonValueKind.Null, (await AssigneeAsync()).ValueKind);
+
+        // Their role taken away, the next assignment to them is refused: asked fresh, not from what they were.
+        Assert.True((await _owner.DeleteAsync($"/api/communities/{key}/staff/{staffAccount}")).IsSuccessStatusCode);
+        await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{number}/assign", new { assignee = (string?)null });
+        var gone = await _owner.PostAsJsonAsync($"/api/helpdesk/tenants/{key}/staff/tickets/{number}/assign", new { assignee = staffIdentity });
+        Assert.Equal(HttpStatusCode.Conflict, gone.StatusCode);
+    }
+
+    [Fact]
     public async Task The_servers_staff_roles_are_set_by_a_manager_and_logged_and_plain_staff_cannot_set_them()
     {
         var key = await CommunityAsync();
