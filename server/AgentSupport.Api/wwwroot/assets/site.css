@@ -94,6 +94,7 @@ pre code { background: none; padding: 0; }
 .lead { font-size: 1.15rem; }
 .note { background: var(--accent-soft); border-radius: var(--radius); padding: 12px 14px; }
 .notice { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); }
+.notice.warn { color: var(--warn); }
 
 /* Buttons */
 .button, button {
@@ -158,7 +159,10 @@ th { background: var(--surface-2); }
 .demo-actions form { margin: 0; }
 .demo-banner .button { background: transparent; color: var(--banner-text); border-color: rgba(255, 255, 255, 0.35); }
 .desk-nav { display: flex; gap: 14px; }
-.desk-nav a { color: var(--muted); text-decoration: none; font-weight: 600; }
+.desk-nav a { color: var(--muted); text-decoration: none; font-weight: 600; white-space: nowrap; }
+.site-header.desk .brand { white-space: nowrap; }
+.site-header.desk form.inline { margin-left: auto; }
+form.inline { display: inline-flex; gap: 8px; align-items: center; margin: 0; }
 .desk-nav a:hover { color: var(--text); }
 .desk-main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 40px; }
 .page-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
@@ -227,7 +231,9 @@ textarea { resize: vertical; }
 
 @media (max-width: 760px) {
   .demo-banner { padding: 10px 16px; }
-  .site-header.desk { flex-wrap: nowrap; padding: 10px 16px; }
+  .site-header.desk { flex-wrap: wrap; padding: 10px 16px; }
+  /* The desk's links take their own row under the brand and scroll sideways if they don't fit. */
+  .site-header.desk .desk-nav { order: 3; flex-basis: 100%; overflow-x: auto; }
   .site-header.desk .brand .meta { display: none; }
   .theme-switch .label { display: none; }
   .desk-main { padding: 16px 16px 32px; }

@@ -53,7 +53,9 @@ Dreams integrates after (0003's amendment).
       with its source commit.
 
 **Edges:**
-- [ ] A boot migration that fails leaves no partial schema, and the log names the step.
+- [x] A boot migration that fails leaves no partial schema, and the log names the step (`FailedMigrationTests`: a third
+      script that fails leaves none of its tables, the two before it stay applied, and the Fatal line names
+      `0003_standalone.sql`, never the connection string).
 
 ## AS2 — Echo of Dreams runs the released image (in Echo of Dreams' repository)
 
@@ -79,24 +81,40 @@ Dreams integrates after (0003's amendment).
 
 ## AS3 — standalone core
 
-Sign-in, setup, community tenants, the console, attachments.
+Sign-in, setup, community tenants, the console, attachments. **Built 2026-12-14** (SA1; PR #4). Driven end to end over
+HTTP by `scripts/drive-standalone.mjs` (locally against the published service and a fresh Postgres 18, and in CI's image
+job against the compose stack) and through the console's pages in headless Chrome. Discord's OAuth endpoints and the
+bucket were test doubles set by configuration: a real Discord application and Google client wait on the owner's own.
 
 **User use cases:**
-- [ ] As an instance owner, I sign in with Discord, paste the setup token, and the instance is mine (2 / 2).
+- [x] As an instance owner, I sign in with Discord, paste the setup token, and the instance is mine (2 / 2: on `/setup`,
+      paste the token, press **Claim with Discord**; Discord's own Authorize screen is the provider's).
 
 **Behaviour:**
-- [ ] Sign-in with Discord and Google through `AgentKit.ProviderSignIn`; the setup token claims the instance at first
-      sign-in, then burns.
-- [ ] Community tenants keyed by Discord server; members, and staff capabilities from Discord roles.
-- [ ] The console: a requester's tickets, staff's inbox and ticket view, settings.
-- [ ] Attachments on any S3-compatible bucket, by presigned upload.
+- [x] Sign-in with Discord and Google through `AgentKit.ProviderSignIn`; the setup token claims the instance at first
+      sign-in, then burns (`StandaloneDeskTests`, `SupportStandaloneTests`). Google is configuration only so far: no test
+      drives its ID token through.
+- [x] Community tenants keyed by Discord server; members, and staff capabilities from Discord roles: one community per
+      server, its maker its first owner, owner / staff roles given in the console (by Discord user id too, before that
+      person ever signs in), and the D-12 rule over the server's configured roles (`CommunityCapabilities`). The member
+      facts it reads (Administrator, role ids) are the bot's (AS4): reported on every command and message, on role
+      changes and members leaving, and re-checked on reconnect (`TicketBotEdgeTests`).
+- [x] The console: a requester's tickets, staff's inbox and ticket view, settings (server-rendered, the demo's markup;
+      [0002](decisions/0002-stack.md#the-console)).
+- [x] Attachments on any S3-compatible bucket, by presigned upload (the browser posts straight to the bucket; the page's
+      policy allows that one origin). The drive's bucket is a test double: a real bucket's POST-policy check isn't
+      exercised here.
 
 **Invariants:**
-- [ ] No staffer, requester or connection of one community reads or changes anything of another ("not found").
+- [x] No staffer or requester of one community reads or changes anything of another ("not found", or the staff side
+      closed to them); a session never reaches the integrated tenant, and the trusted issuer's token never reaches a
+      community (`StandaloneDeskTests`). Connections are AS5's.
+- [x] A community's tickets post nothing to the adapter and take no linked items; its staff capabilities are read per
+      (community, account), never through the adapter's cache.
 
 **Edges:**
-- [ ] A lost setup token: a new `Support__SetupToken` value reopens setup for the same instance, with no data lost.
-- [ ] No bucket configured: uploads show as off where people would attach, with the reason; tickets work.
+- [x] A lost setup token: a new `Support__SetupToken` value reopens setup for the same instance, with no data lost.
+- [x] No bucket configured: uploads show as off where people would attach, with the reason; tickets work.
 
 ## AS3b — the demo
 
@@ -152,23 +170,43 @@ with preview pages over a sample in code; that part's boxes are in the spec's Ac
 
 ## AS4 — the Discord bot
 
+**Built 2026-12-14** (SA2; PR #5): `AgentSupport.Discord`, run by the same image with `AGENT_SUPPORT_ROLE=bot` as its own
+service with its own Discord application (configuration only: `HELPDESK_BOT_APPLICATION_ID`, `HELPDESK_BOT_TOKEN`). Per
+community: `/ticket open|close|reopen|assign|status|note|info|list`, `/ticket-panel` (a button, the category menu, the
+form), `/ticket-setup config` and `category add|remove|list`, the same settings in the console; a private channel per
+ticket by default, a private thread as a per-server option (D-27); the welcome with a Close button; the log channel; on
+every close a TXT transcript of the public thread to the log channel and as a download in the portal and the console
+(D-28, through the requester projection: no internal note); the relay both ways over the engine's outbox; catch-up after
+an outage. Driven end to end against the real service with Discord faked at HTTP (`TicketBotFlowTests`,
+`TicketBotEdgeTests`); **no real Discord yet**: the boxes below that need one stay open until the owner's application
+exists (Relay eod-737). The command is `/ticket-setup config`, not `/setup` (today's bot's name for it).
+
 **User use cases:**
-- [ ] As an instance owner, I invite my bot from the setup page's link, see its one welcome message, run `/setup`, and
-      my server has a ticket panel (4 / 4).
+- [ ] As an instance owner, I invite my bot from the console's link, see its one welcome message, run
+      `/ticket-setup config`, and my server has a ticket panel (4 / 4). *Built and driven against the Discord double;
+      waits on a real application.*
 - [ ] As a member of that server, I open a ticket from the panel (3 / 3) and get a staff reply, in Discord and in the
-      web portal; staff reply in one step.
+      web portal; staff reply in one step. *Built and driven against the Discord double; waits on a real application.*
 
 **Behaviour:**
 - [ ] The relay, commands, panel and catch-up come from `AgentSupport.Discord`, the same package every bot host uses,
-      Echo of Dreams' included; a parity test covers every operation.
+      Echo of Dreams' included; a parity test covers every operation. *The standalone bot uses it; Echo of Dreams' own
+      host moves onto it in its integration (SI4).*
 
 **Invariants:**
-- [ ] Staff on Discord are the server's Administrators or its configured support role, in every bot host.
-- [ ] An instance holds only its own bot's token.
+- [x] Staff on Discord are the server's Administrators or its configured support role, in every bot host (the engine
+      decides it from the bot's facts, `DiscordStaffRule`; `TicketBotEdgeTests`).
+- [x] An instance holds only its own bot's token (configuration on the bot service only; nothing stores one).
+- [x] A bot request about one server never reaches another community: every Discord fact must name the community's own
+      server, its actor is the Discord member (never a subject from the body), and only the bot caller reaches a
+      community at all (`TicketBotEdgeTests`).
 
 **Edges:**
-- [ ] The bot offline: the web desk keeps working, the panel's failure links the portal, and on return catch-up records
-      every message posted while it was away, once.
+- [x] The bot offline: the web desk keeps working (its own service), the panel links the portal beside its button, and
+      on return catch-up records every message posted while it was away, once, and closes a ticket whose channel was
+      deleted meanwhile (`TicketBotEdgeTests`).
+- [x] Discord not answering defers a reply (never drops it); a channel gone twice ends its relay, not its ticket; a
+      lost permission, a deleted log channel or category, or the members intent off is said in the console.
 
 ## AS4b — requests: bug reports, feature requests, feedback
 

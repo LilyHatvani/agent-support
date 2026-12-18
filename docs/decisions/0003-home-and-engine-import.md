@@ -51,12 +51,13 @@ changes in one commit; it gives up "hosted runs the released image", so it isn't
   are configuration with no built-in default; the platform's three callers are `platform`, `bot` and `importer`, each
   with its fixed route set (declaring callers and their route sets in configuration is still to come); the engine logs
   through a small seam of its own; the boot migration is AgentKit.Postgres's run-once migrator. Still open for AS1: a
-  configurable schema name (the SQL names `support`); adoption by fingerprint; the release image's tag; creating the
-  integrated tenant from its configured key (`0002` removes the seed and nothing creates one yet, so an instance with
-  `SUPPORT_INTEGRATED_TENANT_KEY` set stays not ready until the tenant exists); and the two logins below (today one
+  configurable schema name (the SQL names `support`); adoption by fingerprint; the release image's tag; and the two
+  logins below (today one
   login migrates and every serving session takes the `support_runtime` role; a pooled connection keeps that role
   after its reset (`RuntimeRoleTests`), but with a superuser login a session that ran `SET ROLE NONE` would be the
-  superuser, where the source served through a plain runtime login).
+  superuser, where the source served through a plain runtime login). Done since, at AS3: readiness creates the
+  integrated tenant from its configured key (provisioning, as the import's seed was, for an importer to fill before it
+  activates), through `fn_support_ensure_integrated_tenant`.
 
 ## The schema after the move
 

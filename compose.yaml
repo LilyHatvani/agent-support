@@ -1,6 +1,6 @@
-# Local run and the simplest self-host: Postgres + the service.
+# Local run and the simplest self-host: Postgres, the service, and the Ticket Bot (the same image, AGENT_SUPPORT_ROLE=bot).
 #   docker compose up --build
-# The Discord bot joins as a second service (the same image, AGENT_SUPPORT_ROLE=bot) in AS4.
+# Without its Discord values (.env.example) the bot stays up, idle, and says what's missing; the desk works without it.
 services:
   postgres:
     image: postgres:18
@@ -31,8 +31,39 @@ services:
       # support_runtime role for every serving session).
       DATABASE_URL: postgresql://support:${POSTGRES_PASSWORD:-support-local-only}@postgres:5432/support
       Support__PublicUrl: ${SUPPORT_PUBLIC_URL:-http://localhost:8080}
+      # The standalone core (.env.example): the setup token claims the instance at first sign-in; Discord and Google
+      # sign-in are each on when both their values are set; the bucket turns attachments on. Empty: off, and said so.
+      Support__SetupToken: ${SUPPORT_SETUP_TOKEN:-}
+      Support__Auth__Discord__ClientId: ${DISCORD_CLIENT_ID:-}
+      Support__Auth__Discord__ClientSecret: ${DISCORD_CLIENT_SECRET:-}
+      Support__Auth__Google__ClientId: ${GOOGLE_CLIENT_ID:-}
+      Support__Auth__Google__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
+      SUPPORT_ATTACHMENTS_ENDPOINT: ${BUCKET_ENDPOINT:-}
+      SUPPORT_ATTACHMENTS_BUCKET: ${BUCKET_NAME:-}
+      SUPPORT_ATTACHMENTS_REGION: ${BUCKET_REGION:-auto}
+      SUPPORT_ATTACHMENTS_ACCESS_KEY_ID: ${BUCKET_ACCESS_KEY_ID:-}
+      SUPPORT_ATTACHMENTS_SECRET_ACCESS_KEY: ${BUCKET_SECRET_ACCESS_KEY:-}
+      # The Ticket Bot's credential on the bot routes, and its application (the relay's only claimant).
+      HELPDESK_BOT_SECRET: ${BOT_SECRET:-}
+      HELPDESK_BOT_APPLICATION_ID: ${DISCORD_BOT_APPLICATION_ID:-}
     ports:
       - "8080:8080"
+
+  bot:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      args:
+        BUILD_SHA: ${BUILD_SHA:-}
+    depends_on:
+      - support
+    environment:
+      AGENT_SUPPORT_ROLE: bot
+      # The service on the private network: the bot routes are never on a public address.
+      HELPDESK_API_URL: http://support:8080
+      HELPDESK_BOT_SECRET: ${BOT_SECRET:-}
+      HELPDESK_BOT_APPLICATION_ID: ${DISCORD_BOT_APPLICATION_ID:-}
+      HELPDESK_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
 
 volumes:
   pgdata:

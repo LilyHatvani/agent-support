@@ -37,6 +37,7 @@ public static class RequesterRoutes
         me.MapPost("/tickets", Create);
         me.MapGet("/tickets/{number:long}", Get);
         me.MapGet("/tickets/{number:long}/messages", Messages);
+        me.MapGet("/tickets/{number:long}/transcript", Transcript);
         me.MapPost("/tickets/{number:long}/messages", Send);
         me.MapPost("/tickets/{number:long}/close", Close);
         me.MapPost("/tickets/{number:long}/reopen-request", RequestReopen);
@@ -54,21 +55,22 @@ public static class RequesterRoutes
         return ApiResults.Ok<IReadOnlyList<WireCategoryOption>>(list.Where(c => c.AcceptsIntake).Select(BrowserWire.Option).ToArray());
     }
 
-    private static async Task<IResult> List(HttpContext http, ISupportTicketStore tickets)
+    private static async Task<IResult> List(HttpContext http, TicketViews views)
     {
-        var person = http.Person();
         var (status, cursor, limit) = ListQuery(http.Request);
-        var page = await tickets.ListForRequesterAsync(person.Tenant.Id, person.Caller.IdentityId, status, cursor, limit, http.RequestAborted);
-        var items = page.Items
-            .Select(row => AgentSupport.Core.Projection.Audience.RequesterSummary(row, person.Caller.IdentityId))
-            .OfType<AgentSupport.Core.Projection.RequesterTicketSummaryView>()
-            .Select(BrowserWire.Summary)
-            .ToArray();
-        return ApiResults.Ok(new WirePage<WireRequesterTicketSummary>(items, page.NextCursor));
+        return ApiResults.Ok(await views.RequesterListAsync(http.Person(), status, cursor, limit, http.RequestAborted));
     }
 
     private static async Task<IResult> Get(HttpContext http, long number, TicketViews views) =>
         await views.RequesterTicketAsync(http.Person(), number, http.RequestAborted) is { } ticket ? ApiResults.Ok(ticket) : ApiResults.NotFound();
+
+    /// <summary>The requester's own ticket as a TXT transcript (D-28); another's number is the uniform not-found.</summary>
+    private static async Task<IResult> Transcript(HttpContext http, long number, TicketViews views, Transcripts transcripts)
+    {
+        var person = http.Person();
+        if (await views.RequesterTicketAsync(person, number, http.RequestAborted) is null) return ApiResults.NotFound();
+        return await transcripts.TextAsync(person.Tenant, number, http.RequestAborted) is { } text ? Transcripts.File(number, text) : ApiResults.NotFound();
+    }
 
     private static async Task<IResult> Messages(HttpContext http, long number, TicketViews views)
     {
@@ -95,6 +97,8 @@ public static class RequesterRoutes
                 : ApiResults.NotFound();
 
         // each reference judged by the platform as this person, now; one they can't see stops the filing.
+        if (refs.Count > 0 && person.Tenant.CapabilitySource != AgentSupport.Core.Tenants.SupportCapabilitySource.Adapter)
+            return ApiResults.Error(StatusCodes.Status422UnprocessableEntity, SupportErrorCodes.RefNotAllowed, "This desk takes no linked items.");
         if (refs.Count > 0)
         {
             var answer = await adapter.ResolveRefsAsync(person.Caller.Subject, refs.Select(r => r.ToString()).ToArray(), http.RequestAborted);

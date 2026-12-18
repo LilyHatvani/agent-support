@@ -29,6 +29,8 @@ public interface ISupportTenantStore
 
     Task<SupportTenant?> GetByKeyAsync(string key, CancellationToken cancellationToken = default);
 
+    Task<SupportTenant?> GetByIdAsync(Guid tenantId, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// The service's startup write: sets a NULL issuer (<see cref="SetIssuerResult.Set"/>), accepts the same value
     /// again (<see cref="SetIssuerResult.AlreadySet"/>), and refuses to change a set one

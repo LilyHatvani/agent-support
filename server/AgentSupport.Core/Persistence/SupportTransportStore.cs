@@ -18,8 +18,20 @@ public sealed record SupportDiscordSettings
     public required int MaxOpenPerRequester { get; init; }
     public string? WelcomeMessage { get; init; }
 
+    /// <summary><c>channel</c> (a private channel per ticket, the default) or <c>thread</c> (a private thread, D-27).</summary>
+    public string TicketMode { get; init; } = DiscordTicketModes.Channel;
+
     /// <summary>The staff roles rule reads.</summary>
     public DiscordStaffRoles StaffRoles => new(GuildId, AdminRoleId, SupportRoleId);
+}
+
+/// <summary>A server's ticket mode (<c>support_discord_settings.ticket_mode</c>).</summary>
+public static class DiscordTicketModes
+{
+    public const string Channel = "channel";
+    public const string Thread = "thread";
+
+    public static bool IsMode(string? mode) => mode is Channel or Thread;
 }
 
 /// <summary>
@@ -139,7 +151,7 @@ public sealed class SupportTransportStore(NpgsqlDataSource dataSource) : ISuppor
         {
             var row = await connection.QueryFirstOrDefaultAsync<SettingsRow>(new CommandDefinition(
                 "SELECT application_id, guild_id, ticket_channel_category_id, log_channel_id, admin_role_id, support_role_id, " +
-                "max_open_per_requester, welcome_message FROM support.vw_support_discord_settings " +
+                "max_open_per_requester, welcome_message, ticket_mode FROM support.vw_support_discord_settings " +
                 "WHERE tenant_id = @tenant_id AND application_id = @application_id AND guild_id = @guild_id",
                 new { tenant_id = tenantId, application_id = SupportDb.ToDb(applicationId), guild_id = SupportDb.ToDb(guildId) },
                 transaction, cancellationToken: cancellationToken));
@@ -153,6 +165,7 @@ public sealed class SupportTransportStore(NpgsqlDataSource dataSource) : ISuppor
                 SupportRoleId = SupportDb.FromDb(row.support_role_id),
                 MaxOpenPerRequester = row.max_open_per_requester,
                 WelcomeMessage = row.welcome_message,
+                TicketMode = row.ticket_mode,
             };
         }, cancellationToken);
 
@@ -293,6 +306,7 @@ public sealed class SupportTransportStore(NpgsqlDataSource dataSource) : ISuppor
         public long? support_role_id { get; init; }
         public int max_open_per_requester { get; init; }
         public string? welcome_message { get; init; }
+        public string ticket_mode { get; init; } = DiscordTicketModes.Channel;
     }
 
     private sealed class CountRow

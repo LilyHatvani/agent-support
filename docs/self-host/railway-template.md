@@ -24,8 +24,9 @@ is not.
 | `Support__PublicUrl` | `https://${{RAILWAY_PUBLIC_DOMAIN}}` | links, OAuth redirect URIs, the MCP issuer |
 | `Support__SetupToken` | `${{secret(64, "abcdef0123456789")}}` | claims the instance for its owner at first sign-in, then burns; a new value reopens setup (recovery) |
 | `Support__Secrets__MasterKey` | `${{secret(64, "abcdef0123456789")}}` | seals stored credentials; never in an export |
-| `Support__Bot__CallerSecret` | `${{secret(64, "abcdef0123456789")}}` | the bot's credential on the private bot routes |
-| `Support__Bucket__*` | references to `attachments`' variables | by reference, so a credential reset needs no edit |
+| `HELPDESK_BOT_SECRET` | `${{secret(64, "abcdef0123456789")}}` | the bot's credential on the private bot routes |
+| `HELPDESK_BOT_APPLICATION_ID` | empty, described | the bot's Discord application: the relay's only claimant, and the console's invite link |
+| `SUPPORT_ATTACHMENTS_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | references to `attachments`' variables | by reference, so a credential reset needs no edit; the bucket's CORS lets the public URL POST (the browser uploads straight to it) |
 | `Support__Auth__Discord__ClientId`, `Support__Auth__Discord__ClientSecret` | empty, described as "from your Discord application; setup shows where" | sign-in for owners, staff and requesters |
 | `Support__Auth__Google__ClientId`, `Support__Auth__Google__ClientSecret` | empty, optional | a second way in for the owner |
 | `Support__Proxy__ForwardedForHops` | `1` | per-client rate limits behind Railway's proxy |
@@ -35,9 +36,10 @@ is not.
 | Variable | Template value | Why |
 | --- | --- | --- |
 | `AGENT_SUPPORT_ROLE` | `bot` | the image's bot entrypoint |
-| `Support__ApiUrl` | `http://${{support.RAILWAY_PRIVATE_DOMAIN}}:8080` | private network only; the bot routes are refused on the public domain |
-| `Support__Bot__CallerSecret` | `${{support.Support__Bot__CallerSecret}}` | the same secret, by reference |
-| `Discord__ApplicationId`, `Discord__BotToken` | empty, described | the bot waits, healthy, saying in its log and on the setup page that it has no token yet |
+| `HELPDESK_API_URL` | `http://${{support.RAILWAY_PRIVATE_DOMAIN}}:8080` | private network only; the bot routes are refused on the public domain |
+| `HELPDESK_BOT_SECRET` | `${{support.HELPDESK_BOT_SECRET}}` | the same secret, by reference |
+| `HELPDESK_BOT_APPLICATION_ID` | `${{support.HELPDESK_BOT_APPLICATION_ID}}` | the same application, by reference |
+| `HELPDESK_BOT_TOKEN` | empty, described | the bot waits, healthy, saying in its log what it is missing |
 
 **Never** hard-code a credential in the template: every secret comes from `secret()`. Every variable the deploy screen
 shows may be left empty. **The deploy goes green with nothing filled in**, and the setup page takes over.
@@ -50,16 +52,17 @@ shows may be left empty. **The deploy goes green with nothing filled in**, and t
    - Create a Discord application (a link straight to the developer portal). Copy its Application ID and OAuth2 client
      secret into the two `support` variables, and add the redirect URI the page shows
      (`<public url>/api/auth/discord/callback`).
-   - On the application's Bot tab, reset and copy the token into `bot`'s `Discord__BotToken`, copy the Application ID
-     into `Discord__ApplicationId`, and turn on the **Message Content** intent. It is a privileged intent; the page
-     links Discord's rule for when it needs review rather than stating it.
+   - On the application's Bot tab, reset and copy the token into `bot`'s `HELPDESK_BOT_TOKEN`, copy the Application ID
+     into `support`'s `HELPDESK_BOT_APPLICATION_ID`, and turn on the **Message Content** and **Server Members** intents.
+     Both are privileged; the page links Discord's rule for when they need review rather than stating it.
    - Railway redeploys the services whose variables changed; each line turns green as it answers.
 3. **Sign in with Discord** and enter the setup token (in Railway's Variables tab for `support`). The instance is now
    yours.
-4. **Invite the bot** with the link the page builds (`bot` + `applications.commands`, only the permissions the ticket
-   features need). The bot posts one welcome message and points at `/setup`.
-5. **Set up and open a ticket:** `/setup` in Discord or Settings in the console (categories, the support role, the
-   panel channel), then the panel's **Create ticket** button.
+4. **Invite the bot** with the link the console builds (`bot` + `applications.commands`, only the permissions the
+   ticket features need). The bot posts one welcome message and points at `/ticket-setup config`.
+5. **Set up and open a ticket:** `/ticket-setup config` in Discord (it connects the server, as the desk's owner) or
+   Settings in the console (categories, the support role, the log channel, channels or threads), then `/ticket-panel`
+   and the panel's **Open a ticket** button.
 
 The Discord portal steps are Discord's and can't be shortened from here; the page cuts what it can (direct links, exact
 values, a live check per line) and says what each value is for.

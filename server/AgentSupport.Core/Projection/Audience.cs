@@ -130,6 +130,61 @@ public static class Audience
         };
     }
 
+    /// <summary>
+    /// A ticket's TXT transcript (D-28): its public thread as the requester sees it, oldest first, with every file named.
+    /// Internal notes and their files are never in it, whoever asks: a staff copy is the same text, so the log channel, the
+    /// portal and the console all hand out one projection. A masked staff reply reads "Support Team"; an agent's reply
+    /// carries the AI label. <paramref name="messages"/> and <paramref name="attachments"/> may hold anything of the
+    /// ticket; only the public ones are written.
+    /// </summary>
+    public static string TranscriptText(
+        SupportTicketRecord ticket,
+        IReadOnlyList<SupportMessageRecord> messages,
+        IReadOnlyList<SupportAttachmentRecord> attachments,
+        IReadOnlyDictionary<Guid, SupportIdentityName> names,
+        string? communityName = null)
+    {
+        ArgumentNullException.ThrowIfNull(ticket);
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(attachments);
+        ArgumentNullException.ThrowIfNull(names);
+        var text = new System.Text.StringBuilder();
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        text.Append(inv, $"Ticket #{ticket.Number}: {OneLine(ticket.Subject)}\n");
+        if (!string.IsNullOrWhiteSpace(communityName)) text.Append(inv, $"Community: {OneLine(communityName)}\n");
+        if (ticket.CategoryName is { } category) text.Append(inv, $"Category: {OneLine(category)}\n");
+        text.Append(inv, $"Status: {ticket.Status.ToWire()}\n");
+        text.Append(inv, $"Opened: {Stamp(ticket.CreatedAt)}\n");
+        if (ticket.ClosedAt is { } closed) text.Append(inv, $"Closed: {Stamp(closed)}\n");
+        text.Append("Internal notes are not part of this transcript.\n");
+        foreach (var m in messages.Where(m => m.TicketId == ticket.Id && m.Visibility == MessageVisibility.Public).OrderBy(m => m.Seq))
+        {
+            var who = m.AuthorRole switch
+            {
+                MessageAuthorRole.System => "System",
+                _ => RequesterFacingName(m, names) ?? (m.AuthorRole == MessageAuthorRole.Staff ? "Staff" : "Member"),
+            };
+            var role = m.AuthorRole switch
+            {
+                MessageAuthorRole.Staff => " (staff)",
+                MessageAuthorRole.Requester => " (requester)",
+                _ => "",
+            };
+            var label = m.IsAssistant ? " [AI]" : "";
+            text.Append(inv, $"\n[{Stamp(m.CreatedAt)}] {OneLine(who)}{role}{label}");
+            if (m.Origin == "discord") text.Append(" via Discord");
+            text.Append('\n');
+            text.Append(m.RedactedAt is null ? m.Content.Replace("\r\n", "\n", StringComparison.Ordinal) : "[removed]");
+            text.Append('\n');
+            foreach (var a in attachments.Where(a => a.MessageId == m.Id && a.TicketId == ticket.Id).OrderBy(a => a.CreatedAt))
+                text.Append(inv, $"  Attached: {OneLine(a.FileName)} ({a.SizeBytes} bytes)\n");
+        }
+        return text.ToString();
+
+        static string Stamp(DateTimeOffset at) => at.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+        static string OneLine(string value) => value.ReplaceLineEndings(" ");
+    }
+
     /// <summary>The requester's event for a new message: none for an internal note.</summary>
     public static RequesterEventPayload? RequesterMessageEvent(SupportTicketRecord ticket, SupportMessageRecord message)
     {

@@ -59,6 +59,32 @@ public static class TenantResolver
             : TenantResolution.NotFound.Instance;
     }
 
+    /// <summary>
+    /// <see cref="ForServiceCaller(string, SupportTenant?)"/> for a named caller: the bot (<see cref="Authorization.ServiceCallers.ReachesCommunities"/>)
+    /// also reaches a community tenant by its key, since it is that community's own bot; every other caller reaches the
+    /// integrated tenant alone. Which server a bot request may speak for is each route's check (the request's server must
+    /// be the community's).
+    /// </summary>
+    public static TenantResolution ForServiceCaller(string callerId, string routeTenantKey, SupportTenant? tenantOfKey)
+    {
+        if (string.IsNullOrEmpty(routeTenantKey) || tenantOfKey is null || !string.Equals(tenantOfKey.Key, routeTenantKey, StringComparison.Ordinal))
+            return TenantResolution.NotFound.Instance;
+        return tenantOfKey.Kind == SupportTenantKind.Integrated
+               || (tenantOfKey.Kind == SupportTenantKind.Community && Authorization.ServiceCallers.ReachesCommunities(callerId))
+            ? new TenantResolution.Resolved(tenantOfKey)
+            : TenantResolution.NotFound.Instance;
+    }
+
+    /// <summary><see cref="ForServiceCaller(string, string, SupportTenant?)"/> over the store.</summary>
+    public static async Task<TenantResolution> ForServiceCallerAsync(
+        ISupportTenantStore tenants, string callerId, string routeTenantKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tenants);
+        if (string.IsNullOrEmpty(routeTenantKey)) return TenantResolution.NotFound.Instance;
+        var tenant = await tenants.GetByKeyAsync(routeTenantKey, cancellationToken);
+        return ForServiceCaller(callerId, routeTenantKey, tenant);
+    }
+
     /// <summary><see cref="ForPerson(string, string, SupportTenant?)"/> over the store.</summary>
     public static async Task<TenantResolution> ForPersonAsync(
         ISupportTenantStore tenants, string tokenIssuer, string routeTenantKey, CancellationToken cancellationToken = default)

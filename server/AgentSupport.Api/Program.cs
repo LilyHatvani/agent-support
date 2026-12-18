@@ -2,6 +2,7 @@ using System.Reflection;
 using AgentSupport.About;
 using AgentSupport.Api.Auth;
 using AgentSupport.Api.Hosting;
+using AgentSupport.Api.Standalone;
 using AgentSupport.Core;
 using AgentSupport.Core.Logging;
 using AgentSupport.Demo;
@@ -23,6 +24,14 @@ using LogLevel = AgentSupport.Core.Logging.LogLevel;
 //   HELPDESK_BOT_APPLICATION_ID                   the bot's Discord application (the relay's only claimant).
 var builder = WebApplication.CreateBuilder(args);
 
+// The same image runs the Ticket Bot as its own service (AGENT_SUPPORT_ROLE=bot): the gateway session and the relay, talking
+// to the desk over its private bot routes, with health and version only on its port. No database, no web desk here.
+if (string.Equals(Environment.GetEnvironmentVariable("AGENT_SUPPORT_ROLE"), "bot", StringComparison.OrdinalIgnoreCase))
+{
+    BotRole.Run(builder);
+    return;
+}
+
 // A platform that sets PORT (Railway) decides the port; otherwise ASPNETCORE_HTTP_PORTS (8080 in the image) does.
 if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
 {
@@ -41,6 +50,7 @@ builder.Services.AddSingleton<ILoggerFactory>(
 
 builder.Services.AddDemo(builder.Configuration);
 builder.Services.AddSupportApi();
+builder.Services.AddStandaloneSignIn(builder.Configuration);
 
 var app = builder.Build();
 
@@ -51,10 +61,9 @@ var database = app.Services.GetRequiredService<SupportDatabaseConnection>();
 if (database.IsConfigured
     && !string.Equals(app.Configuration["SUPPORT_MIGRATE_AT_BOOT"], "false", StringComparison.OrdinalIgnoreCase))
 {
-    // A failed script throws, naming it: the host doesn't start on a half-migrated schema (each script is one transaction).
-    var migrated = await SupportSchema.MigrateAsync(database.OwnerConnectionString);
-    startup.Log(LogLevel.Info,
-        $"Schema: {migrated.Applied.Count} script(s) applied{(migrated.Applied.Count > 0 ? " (" + string.Join(", ", migrated.Applied) + ")" : "")}, {migrated.AlreadyApplied} already.");
+    // A failed script is logged by name and stops the host: it never starts on a half-migrated schema (each script is
+    // one transaction).
+    await BootMigration.RunAsync(database.OwnerConnectionString, startup);
 }
 var callers = app.Services.GetRequiredService<ServiceCallerSecrets>().Configured;
 startup.Log(LogLevel.Info,
@@ -69,6 +78,10 @@ app.UseStaticFiles(new StaticFileOptions
 
 // The engine: its gates act on their own prefixes only (/api/helpdesk, the internal service prefix).
 app.UseSupportApi();
+// The standalone core: sign-in and setup, the instance's communities, and the console (docs/ROADMAP.md AS3).
+app.MapStandaloneSignIn();
+app.MapCommunityRoutes();
+app.MapConsolePages();
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
 app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));
@@ -98,3 +111,37 @@ internal static class BuildInfo
 
 /// <summary>Visible to WebApplicationFactory in the tests.</summary>
 public partial class Program;
+
+/// <summary>The bot role's host: health, version, and the Ticket Bot as a hosted service, logging through the engine's logger.</summary>
+internal static class BotRole
+{
+    public static void Run(WebApplicationBuilder builder)
+    {
+        if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port) builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+        builder.Logging.ClearProviders();
+        var loggers = new ConsoleLoggerFactory(ConsoleLoggerFactory.LevelFrom(Environment.GetEnvironmentVariable, LogLevel.Info));
+        builder.Services.AddSingleton<ILoggerFactory>(loggers);
+        builder.Services.AddSingleton<AgentSupport.Discord.IBotLog>(new BotLog(loggers.Create("AgentSupport.Bot")));
+        builder.Services.AddSingleton(sp => new AgentSupport.Discord.TicketBotSettings(sp.GetRequiredService<IConfiguration>()));
+        builder.Services.AddHostedService<AgentSupport.Discord.TicketBotHost>();
+        var app = builder.Build();
+        app.MapGet("/healthz", () => TypedResults.Ok(new HealthResponse("ok")));
+        app.MapGet("/version", () => TypedResults.Ok(new VersionResponse(BuildInfo.Version, BuildInfo.Commit)));
+        app.Run();
+    }
+
+    private sealed class BotLog(AgentSupport.Core.Logging.ILogger logger) : AgentSupport.Discord.IBotLog
+    {
+        public void Info(string message) => logger.Log(LogLevel.Info, message);
+        public void Warning(string message, Exception? exception = null)
+        {
+            if (exception is null) logger.Log(LogLevel.Warning, message);
+            else logger.Log(LogLevel.Warning, exception, message);
+        }
+        public void Error(string message, Exception? exception = null)
+        {
+            if (exception is null) logger.Log(LogLevel.Error, message);
+            else logger.Log(LogLevel.Error, exception, message);
+        }
+    }
+}

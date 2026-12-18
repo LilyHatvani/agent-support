@@ -7,9 +7,12 @@ namespace AgentSupport.Client.Wire;
 
 /// <summary>
 /// What the bot saw of the acting Discord member: Administrator, and their role ids in that guild. The one
-/// trusted service claim, honoured only from <c>bot</c> on its Discord routes.
+/// trusted service claim, honoured only from <c>bot</c> on its Discord routes. On a community tenant the member IS the
+/// actor: <see cref="UserId"/> (required there) and <see cref="DisplayName"/> name them, the service finds or makes their
+/// account, and their facts are recorded for the console's staff rule. The integrated tenant's actor is the platform's
+/// <c>actorSub</c> instead.
 /// </summary>
-public sealed record DiscordActorFacts(ulong GuildId, bool IsAdministrator, IReadOnlyList<ulong> RoleIds);
+public sealed record DiscordActorFacts(ulong GuildId, bool IsAdministrator, IReadOnlyList<ulong> RoleIds, ulong? UserId = null, string? DisplayName = null);
 
 /// <summary><c>POST deliveries/claim</c>: leases up to <see cref="Limit"/> pending deliveries owned by <see cref="ApplicationId"/>.</summary>
 public sealed record DeliveryClaimRequest(ulong ApplicationId, int Limit);
@@ -198,13 +201,14 @@ public static class DeliveryReasons
 
 /// <summary><c>POST discord/tickets</c>: <c>/ticket open</c>, with a category.</summary>
 public sealed record DiscordOpenTicketRequest(
-    string ActorSub,
+    string? ActorSub,
     string Subject,
     ulong GuildId,
     ulong ChannelId,
     ulong ApplicationId,
     DiscordActorFacts Discord,
-    Guid? CategoryId = null);
+    Guid? CategoryId = null,
+    string? Content = null);
 
 /// <summary>
 /// A ticket as the bot shows it in a channel (staff see more on the console, not here). Asked for by the ticket's
@@ -219,29 +223,38 @@ public sealed record DiscordTicket(
     string? CategoryName,
     string? AssigneeName,
     DateTimeOffset CreatedAt,
-    ulong? ChannelId);
+    ulong? ChannelId)
+{
+    /// <summary>On a community: the requester's Discord id, when they have one (the bot gives them a reopened ticket's new channel).</summary>
+    public ulong? RequesterDiscordUserId { get; init; }
+}
 
 public sealed record DiscordTicketPage(IReadOnlyList<DiscordTicket> Items, string? NextCursor);
 
 /// <summary>
-/// <c>POST discord/tickets/{n}/actions</c>: <c>close|status|assign|note</c>. <see cref="Status"/> for <c>status</c>,
-/// <see cref="AssigneeSub"/> for <c>assign</c> (null unassigns), <see cref="Content"/> for <c>note</c>.
+/// <c>POST discord/tickets/{n}/actions</c>: <c>close|reopen|bind|status|assign|note</c>. <see cref="Status"/> for <c>status</c>,
+/// <see cref="AssigneeSub"/> for <c>assign</c> (null unassigns; on a community <see cref="AssigneeDiscordUserId"/> with
+/// <see cref="AssigneeFacts"/>, what the bot saw of them), <see cref="Content"/> for <c>note</c>, <see cref="Reason"/> for
+/// <c>close</c> and <c>reopen</c>, <see cref="ChannelId"/> for <c>bind</c> (a new channel for an open ticket with none).
 /// </summary>
 public sealed record DiscordTicketActionRequest(
-    string ActorSub,
+    string? ActorSub,
     string Action,
     DiscordActorFacts Discord,
     string? Status = null,
     string? AssigneeSub = null,
     string? Content = null,
-    string? Reason = null);
+    string? Reason = null,
+    ulong? AssigneeDiscordUserId = null,
+    ulong? ChannelId = null,
+    DiscordMemberFact? AssigneeFacts = null);
 
 /// <summary>A category as <c>/ticket-setup category</c> and the open picker see it.</summary>
 public sealed record DiscordCategory(Guid Id, string Name, string? Description, string? Emoji, bool IsActive, string DefaultPriority);
 
 /// <summary><c>POST discord/categories</c>.</summary>
 public sealed record DiscordCategoryCreateRequest(
-    string ActorSub,
+    string? ActorSub,
     string Name,
     DiscordActorFacts Discord,
     string? Description = null,
@@ -249,7 +262,7 @@ public sealed record DiscordCategoryCreateRequest(
     string DefaultPriority = "normal");
 
 /// <summary>The actor of a body-less Discord command (deactivate a category).</summary>
-public sealed record DiscordActorRequest(string ActorSub, DiscordActorFacts Discord);
+public sealed record DiscordActorRequest(string? ActorSub, DiscordActorFacts Discord);
 
 /// <summary><c>GET/PUT discord/settings</c>: today's <c>ticket_discord_settings</c>, per guild.</summary>
 public sealed record DiscordTicketSettings(
@@ -259,9 +272,10 @@ public sealed record DiscordTicketSettings(
     ulong? AdminRoleId,
     ulong? SupportRoleId,
     int MaxOpenPerRequester,
-    string? WelcomeMessage);
+    string? WelcomeMessage,
+    string TicketMode = "channel");
 
-public sealed record DiscordSettingsPutRequest(string ActorSub, DiscordActorFacts Discord, DiscordTicketSettings Settings);
+public sealed record DiscordSettingsPutRequest(string? ActorSub, DiscordActorFacts Discord, DiscordTicketSettings Settings);
 
 /// <summary>
 /// <c>POST discord/channels/{channelId}/messages</c>: a message posted in a bound channel. <see cref="ActorSub"/> is the
@@ -279,3 +293,50 @@ public sealed record DiscordMessageCaptureResponse(bool Recorded, string? Author
 
 /// <summary><c>GET discord/channels/{channelId}</c> (<c>/ticket info</c>).</summary>
 public sealed record DiscordChannelInfo(long Number, string Subject, string Status, string Priority, string? CategoryName, string? AssigneeName, DateTimeOffset CreatedAt);
+
+// ---- the standalone Ticket Bot: one bot, many community tenants ----
+
+/// <summary><c>POST discord/guilds/{guildId}/resolve</c> (no tenant in the path): which community this server is.</summary>
+public sealed record DiscordGuildResolveRequest(ulong ApplicationId);
+
+/// <summary>
+/// The community a server is: its tenant key (every other bot route names it), its name, and the portal's address of a
+/// ticket (<see cref="TicketUrlTemplate"/>, <c>{number}</c> replaced), or null when the instance has no public address set.
+/// <see cref="DeliveriesOwned"/> is false when another application owns this community's Discord deliveries (the bot
+/// claims nothing for it and says so).
+/// </summary>
+public sealed record DiscordGuildResolution(string TenantKey, string Name, string? TicketUrlTemplate, string? PortalUrl, bool DeliveriesOwned = true)
+{
+    /// <summary>The server's ticket settings (null until it has any): the bot reads them here, as itself, before opening a ticket.</summary>
+    public DiscordTicketSettings? Settings { get; init; }
+}
+
+/// <summary><c>POST discord/guilds/{guildId}/community</c>: makes the server a community, when its actor owns the instance.</summary>
+public sealed record DiscordGuildCommunityRequest(ulong ApplicationId, string Name, DiscordActorFacts Discord);
+
+/// <summary>The community made (or already there), as <see cref="DiscordGuildResolution"/>.</summary>
+public sealed record DiscordGuildCommunityResponse(bool Created, DiscordGuildResolution Community);
+
+/// <summary><c>GET discord/catchup</c>: a live ticket channel and the newest Discord message Support captured from it.</summary>
+public sealed record DiscordCatchupChannel(long Number, ulong ChannelId, string Status, ulong? LastDiscordMessageId, ulong? RequesterDiscordUserId = null);
+
+/// <summary>What the bot saw of one member: <see cref="Present"/> false when they left the server (no standing there).</summary>
+public sealed record DiscordMemberFact(ulong UserId, bool IsAdministrator, IReadOnlyList<ulong> RoleIds, bool Present = true);
+
+/// <summary>
+/// <c>POST discord/members/facts</c>: member facts the bot saw outside a command (a role change, a member leaving, the
+/// reconcile after a reconnect). Only people the instance already knows (they signed in, or the bot met them in a
+/// command) are recorded; nobody gets an account from this.
+/// </summary>
+public sealed record DiscordMemberFactsRequest(ulong GuildId, IReadOnlyList<DiscordMemberFact> Members);
+
+public sealed record DiscordMemberFactsResponse(int Recorded);
+
+/// <summary><c>GET discord/members/facts</c>: the Discord users the community holds staff-like facts for (to re-check).</summary>
+public sealed record DiscordFactHolders(IReadOnlyList<ulong> UserIds);
+
+/// <summary>A problem the bot can't fix itself, as the console shows it (a code, and a sentence naming the fix).</summary>
+public sealed record DiscordProblemReport(string Code, string? Detail);
+
+/// <summary><c>POST discord/status</c>: the bot is serving this server; its open problems (empty clears them).</summary>
+public sealed record DiscordStatusRequest(ulong ApplicationId, ulong GuildId, IReadOnlyList<DiscordProblemReport> Problems);

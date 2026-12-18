@@ -39,7 +39,7 @@ Read it before designing anything.
 
 ## Status
 
-Pre-release, **AS1 in progress**: charter, decisions, roadmap, and the service with its image and CI: health and version,
+Pre-release, **AS1 nearly done, AS3 built**: charter, decisions, roadmap, and the service with its image and CI: health and version,
 the about page ([specs/about.md](docs/specs/about.md)), the demo's preview pages when turned on
 ([specs/demo.md](docs/specs/demo.md)), and the **ticket engine**, imported from Echo of Dreams on 2026-12-14 at its tip
 (the owner withdrew the cutover the import was to wait for; [0003](docs/decisions/0003-home-and-engine-import.md)): the
@@ -47,7 +47,14 @@ engine's domain (`AgentSupport.Core`, its schema migrated at boot by AgentKit.Po
 (`AgentSupport.Client`) and its routes in `AgentSupport.Api`, renamed so no host product's name is left. The new system
 is finished and tested here on its own first (sign-in and community tenants, the Discord bot, requests, the MCP door);
 Echo of Dreams integrates after, and until it runs the released image its in-tree copy of the engine is frozen, so an
-engine fix lands here first. Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
+engine fix lands here first. **The standalone core (AS3) is built:** Discord and Google sign-in (AgentKit.ProviderSignIn),
+the setup token's claim, community tenants (one per Discord server) with their owners and staff, the console
+(server-rendered from the demo's markup, [0002](docs/decisions/0002-stack.md#the-console)) and attachments by presigned
+upload. **The Ticket Bot (AS4) is built:** the same image with `AGENT_SUPPORT_ROLE=bot` runs its own Discord application
+(`AgentSupport.Discord`): per community the panel, `/ticket`, `/ticket-setup`, a private channel or thread per ticket,
+the relay both ways over the engine's outbox, catch-up after an outage, staff by Discord role reported as member facts,
+and on close a TXT transcript to the log channel and the portal. It talks to the service only through its bot routes;
+it has met only a Discord double so far (a real application waits on the owner). Milestones and their acceptance criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Every record
 in [docs/decisions/](docs/decisions/README.md) says whether it is accepted or proposed, and a proposed one names its
 default.
 
