@@ -81,9 +81,32 @@ public sealed class TicketBotHost(TicketBotSettings settings, IBotLog log) : Bac
             new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromSeconds(60) },
             settings.Token!);
         var options = new TicketBotOptions { ApplicationId = settings.ApplicationId!.Value, CommandGuildId = settings.CommandGuildId };
+        // The token must be this application's: connected on another application's token, the bot's command registration
+        // (a bulk overwrite) would replace that application's commands, and two bots would answer its interactions.
+        if (!await ConfirmApplicationAsync(discord, options.ApplicationId, log, Task.Delay, stoppingToken)) return;
         var bot = new TicketBot(discord, support, options, log);
         await using var gateway = new DiscordNetGateway(bot, options, settings.Token!, log, settings.GatewayHost);
-        await gateway.StartAsync(stoppingToken);
+        // A refused or unreachable login keeps the process up and healthy, saying so, and tries again.
+        for (var wait = TimeSpan.FromSeconds(15); ; wait = Next(wait))
+        {
+            try
+            {
+                await gateway.StartAsync(stoppingToken);
+                break;
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                log.Error($"The ticket bot couldn't sign in to Discord; it tries again in {wait.TotalSeconds:0} s.", ex);
+                try
+                {
+                    await Task.Delay(wait, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
 
         var nextHeartbeat = DateTimeOffset.UtcNow + HeartbeatEvery;
         while (!stoppingToken.IsCancellationRequested)
@@ -118,4 +141,42 @@ public sealed class TicketBotHost(TicketBotSettings settings, IBotLog log) : Bac
             }
         }
     }
+
+    /// <summary>
+    /// Whether the token belongs to <paramref name="applicationId"/>, asked of Discord before the gateway connects. False
+    /// (logged, nothing connects) only on Discord's answer naming another application; while Discord doesn't answer, it
+    /// asks again with a growing wait, since no answer isn't a verdict.
+    /// </summary>
+    public static async Task<bool> ConfirmApplicationAsync(DiscordRest discord, ulong applicationId, IBotLog log,
+        Func<TimeSpan, CancellationToken, Task> delay, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(discord);
+        ArgumentNullException.ThrowIfNull(log);
+        ArgumentNullException.ThrowIfNull(delay);
+        for (var wait = TimeSpan.FromSeconds(15); ; wait = Next(wait))
+        {
+            try
+            {
+                var owner = await discord.ApplicationIdAsync(ct);
+                if (owner == applicationId) return true;
+                log.Warning($"The ticket bot isn't connecting: its token belongs to Discord application {owner}, not to "
+                    + $"{TicketBotSettings.ApplicationIdVariable} {applicationId}. Use the token of the application whose id is set there.");
+                return false;
+            }
+            catch (Exception ex) when (ex is DiscordNoAnswerException or DiscordRestException && !ct.IsCancellationRequested)
+            {
+                log.Warning($"The ticket bot couldn't ask Discord which application its token belongs to; it asks again in {wait.TotalSeconds:0} s.", ex);
+            }
+            try
+            {
+                await delay(wait, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private static TimeSpan Next(TimeSpan wait) => wait < TimeSpan.FromMinutes(5) ? wait * 2 : TimeSpan.FromMinutes(5);
 }

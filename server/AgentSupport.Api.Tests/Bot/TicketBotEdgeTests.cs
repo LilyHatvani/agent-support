@@ -554,4 +554,28 @@ public sealed class TicketBotEdgeTests(SupportDatabaseFixture db) : IClassFixtur
         Assert.Contains("is assigned to", _h.LastAnswer());
         Assert.NotEqual(JsonValueKind.Null, await AssigneeAsync());
     }
+
+    [Fact]
+    public async Task The_bot_connects_only_on_its_own_applications_token_and_waits_out_Discord_not_answering()
+    {
+        var rest = new DiscordRest(new HttpClient(_h.Discord) { BaseAddress = new Uri(FakeDiscordApi.ApiBase) }, new HttpClient(_h.Discord), "bot-token");
+        var waits = new List<TimeSpan>();
+        Task Delay(TimeSpan wait, CancellationToken ct)
+        {
+            waits.Add(wait);
+            // Discord answers again after the second wait.
+            if (waits.Count == 2) _h.Discord.TokenApplication = StandaloneHost.BotApplication;
+            return Task.CompletedTask;
+        }
+
+        _h.Discord.TokenApplication = StandaloneHost.BotApplication + 1;
+        Assert.False(await TicketBotHost.ConfirmApplicationAsync(rest, StandaloneHost.BotApplication, _h.Log, Delay, _ct));
+        Assert.Contains(_h.Log.Lines, l => l.StartsWith("warn The ticket bot isn't connecting: its token belongs to", StringComparison.Ordinal));
+        Assert.Empty(waits);
+
+        _h.Discord.TokenApplication = null;
+        Assert.True(await TicketBotHost.ConfirmApplicationAsync(rest, StandaloneHost.BotApplication, _h.Log, Delay, _ct));
+        Assert.Equal([TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30)], waits);
+        Assert.Null(_h.Discord.RegisteredCommands);
+    }
 }

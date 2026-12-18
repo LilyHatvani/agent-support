@@ -64,6 +64,10 @@ public sealed class DiscordRest
 
     // ---- commands and interactions ----
 
+    /// <summary>The id of the application the bot token belongs to (<c>GET oauth2/applications/@me</c>).</summary>
+    public async Task<ulong> ApplicationIdAsync(CancellationToken ct) =>
+        ParseId((await SendAsync(HttpMethod.Get, "oauth2/applications/@me", null, ct))?["id"]);
+
     public Task RegisterCommandsAsync(ulong applicationId, ulong? guildId, JsonArray commands, CancellationToken ct) =>
         SendAsync(HttpMethod.Put, guildId is { } g
             ? $"applications/{Id(applicationId)}/guilds/{Id(g)}/commands"

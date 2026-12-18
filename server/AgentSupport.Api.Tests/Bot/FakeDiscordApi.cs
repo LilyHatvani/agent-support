@@ -38,6 +38,9 @@ public sealed class FakeDiscordApi : HttpMessageHandler
     public List<Message> Messages { get; } = [];
     public ConcurrentQueue<(ulong Id, JsonObject Body)> Responses { get; } = new();
     public ConcurrentQueue<JsonObject> Edits { get; } = new();
+
+    /// <summary>The application the token belongs to (<c>GET oauth2/applications/@me</c>); null answers 503.</summary>
+    public ulong? TokenApplication { get; set; }
     public ConcurrentDictionary<string, byte[]> Cdn { get; } = new();
     public JsonArray? RegisteredCommands { get; private set; }
 
@@ -96,6 +99,10 @@ public sealed class FakeDiscordApi : HttpMessageHandler
 
         switch (method, seg.Length > 0 ? seg[0] : "")
         {
+            case ("GET", "oauth2") when seg is [_, "applications", "@me"]:
+                return TokenApplication is { } app
+                    ? Ok(new JsonObject { ["id"] = Id(app) })
+                    : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             case ("PUT", "applications"):
                 RegisteredCommands = json as JsonArray;
                 return Ok(json ?? new JsonArray());
