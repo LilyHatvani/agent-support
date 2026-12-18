@@ -29,6 +29,7 @@ public static class SupportApiComposition
 {
     public static IServiceCollection AddSupportApi(this IServiceCollection services)
     {
+        ThreadPoolFloor.Raise();
         services.TryAddSingleton(TimeProvider.System);
 
         // The community database, as the service's own login (SUPPORT_DB_*), lazily, through a capped pool.

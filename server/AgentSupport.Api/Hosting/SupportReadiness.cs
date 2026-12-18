@@ -109,50 +109,31 @@ public sealed class SupportReadinessProbe(
 }
 
 /// <summary>
-/// Readiness, which Railway's deployment gate reads and anyone can call: one check at a time shared by every caller,
-/// its answer reused for 2 s, never outliving its 3 s deadline (the CommunityReadiness shape). A host with no database
-/// configured (a test host) is ready.
+/// Readiness, which a deployment gate may read and anyone can call: one check at a time shared by every caller, its answer
+/// reused for 2 s, and "no" once 3 s pass whatever the probe does, even a probe that blocks its thread
+/// (<see cref="BoundedCheck"/>). Without a database (<c>DATABASE_URL</c> unset) every engine route answers 503, so the
+/// engine is never ready and the probe isn't asked.
 /// </summary>
-public sealed class SupportReadiness(SupportDatabaseConnection database, ISupportReadinessProbe probe, TimeProvider clock, ILoggerFactory loggerFactory)
+public sealed class SupportReadiness
 {
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan ReuseFor = TimeSpan.FromSeconds(2);
 
-    private readonly ILogger _logger = loggerFactory.Create<SupportReadiness>();
-    private readonly Lock _gate = new();
-    private Task<bool>? _inFlight;
-    private (bool Ready, long CheckedAt)? _last;
+    private readonly SupportDatabaseConnection _database;
+    private readonly BoundedCheck _check;
 
-    public Task<bool> IsReadyAsync()
+    public SupportReadiness(SupportDatabaseConnection database, ISupportReadinessProbe probe, TimeProvider clock, ILoggerFactory loggerFactory)
     {
-        if (!database.IsConfigured) return Task.FromResult(true);
-        lock (_gate)
-        {
-            if (_last is { } last && clock.GetElapsedTime(last.CheckedAt) < ReuseFor) return Task.FromResult(last.Ready);
-            return _inFlight ??= Task.Run(CheckAsync);
-        }
+        ArgumentNullException.ThrowIfNull(probe);
+        _database = database;
+        var logger = loggerFactory.Create<SupportReadiness>();
+        // Told once per change of the answer or its reason, never at every poll.
+        _check = new BoundedCheck("support readiness", Deadline, ReuseFor, probe.ProbeAsync, (result, _) =>
+            logger.Log(LogLevel.Debug, result.Passed ? "Ready." : $"Readiness check failed: {result.Failure ?? "the probe said no"}."), clock);
     }
 
-    private async Task<bool> CheckAsync()
-    {
-        bool ready;
-        using var deadline = new CancellationTokenSource(Deadline, clock);
-        try
-        {
-            ready = await probe.ProbeAsync(deadline.Token).WaitAsync(deadline.Token);
-        }
-        catch (Exception ex)
-        {
-            ready = false;
-            _logger.Log(LogLevel.Debug, $"Readiness check failed: {ex.GetType().Name}.");
-        }
-        lock (_gate)
-        {
-            _last = (ready, clock.GetTimestamp());
-            _inFlight = null;
-        }
-        return ready;
-    }
+    /// <summary>Ends within <see cref="Deadline"/> and never throws.</summary>
+    public async Task<bool> IsReadyAsync() => _database.IsConfigured && (await _check.RunAsync()).Passed;
 }
 
 /// <summary>Writes the tenant's issuer at startup by running readiness once, so it is set before the first probe.</summary>
